@@ -34,18 +34,20 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/crate-ci/typos"
-rev = "v1.46.3"
+rev = "v1.53.0"
 hooks = [
     { id = "typos", args = ["--force-exclude"], stages = ["pre-commit", "pre-push"] },
 ]
 
 # The linter runs before the formatter so autofixes are reformatted in the same pass.
+# types_or keeps both on Python: since 0.17 the hooks also format code blocks in Markdown,
+# which would rewrite examples in design docs that are records, not code.
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.15.17"
+rev = "v0.17.7"
 hooks = [
-    { id = "ruff-check", args = ["--fix"] },
-    { id = "ruff-format" },
+    { id = "ruff-check", args = ["--fix"], types_or = ["python", "pyi"] },
+    { id = "ruff-format", types_or = ["python", "pyi"] },
 ]
 
 # pass_filenames = false so pyright runs over its configured include (src/) via
@@ -54,7 +56,7 @@ hooks = [
 # type checker, since one file's change can break types in another.
 [[repos]]
 repo = "https://github.com/RobertCraigie/pyright-python"
-rev = "v1.1.408"
+rev = "v1.1.414"
 hooks = [
     { id = "pyright", pass_filenames = false, stages = ["pre-push"] },
 ]
