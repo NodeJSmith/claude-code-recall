@@ -59,7 +59,7 @@ jobs:
             # and the sync-lockfile commit trigger required checks. GitHub
             # suppresses workflow runs for events made with GITHUB_TOKEN, which
             # would otherwise leave release PRs with no prek/tests-complete checks.
-            - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+            - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
               id: app-token
               with:
                   app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
@@ -67,7 +67,7 @@ jobs:
                   permission-contents: write
                   permission-pull-requests: write
 
-            - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+            - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
               id: release
               with:
                   token: ${{ steps.app-token.outputs.token }}
@@ -88,7 +88,7 @@ jobs:
             # Re-mint the App token here — tokens are short-lived and don't pass
             # across jobs — so the lockfile commit is pushed as the App and
             # therefore triggers the release PR's required checks.
-            - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+            - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
               id: app-token
               with:
                   app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
@@ -99,7 +99,7 @@ jobs:
             # lands in that PR and merges together with the version bump.
             # persist-credentials: false avoids leaving the token in the local
             # git config; the push step below authenticates explicitly instead.
-            - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
                   token: ${{ steps.app-token.outputs.token }}
@@ -107,7 +107,7 @@ jobs:
 
             # uv lock resolves from metadata, so no interpreter pin is needed.
             - name: Install uv
-              uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+              uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
               with:
                   enable-cache: true
 
@@ -155,7 +155,7 @@ jobs:
         permissions:
             contents: write
         steps:
-            - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   ref: ${{ needs.release-please.outputs.tag_name || inputs.tag_name }}
                   persist-credentials: false
@@ -218,13 +218,13 @@ jobs:
             id-token: write
             contents: read
         steps:
-            - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   persist-credentials: false
                   ref: ${{ needs.release-please.outputs.tag_name || inputs.tag_name }}
 
             - name: Install uv
-              uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+              uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
               with:
                   python-version: "3.13"
 
