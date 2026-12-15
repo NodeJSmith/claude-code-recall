@@ -34,7 +34,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/crate-ci/typos"
-rev = "v1.46.3"
+rev = "v1.53.0"
 hooks = [
     { id = "typos", args = ["--force-exclude"], stages = ["pre-commit", "pre-push"] },
 ]
@@ -42,7 +42,7 @@ hooks = [
 # The linter runs before the formatter so autofixes are reformatted in the same pass.
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.15.17"
+rev = "v0.17.7"
 hooks = [
     { id = "ruff-check", args = ["--fix"] },
     { id = "ruff-format" },
@@ -54,7 +54,7 @@ hooks = [
 # type checker, since one file's change can break types in another.
 [[repos]]
 repo = "https://github.com/RobertCraigie/pyright-python"
-rev = "v1.1.408"
+rev = "v1.1.414"
 hooks = [
     { id = "pyright", pass_filenames = false, stages = ["pre-push"] },
 ]
