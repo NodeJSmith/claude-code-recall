@@ -10,7 +10,7 @@ import pytest
 import sqlite_vec
 from conftest import make_vec_conn
 
-from ccrecall import search_vector
+from ccrecall import search_conversations, search_vector
 from ccrecall.db_vec import (
     upsert_chunk_vec,
     vec_available,
@@ -22,7 +22,13 @@ from ccrecall.fusion import rrf_scored
 from ccrecall.recent_chats import get_recent_sessions
 from ccrecall.schema import SCHEMA, SCHEMA_CORE, detect_fts_support
 from ccrecall.search_cli import MAX_SEARCH_RESULTS, format_markdown, run, run_messages
-from ccrecall.search_conversations import OVERFETCH_FLOOR, compute_caveat, search_messages, search_sessions
+from ccrecall.search_conversations import (
+    OVERFETCH_FLOOR,
+    compute_caveat,
+    keep_in_top,
+    search_messages,
+    search_sessions,
+)
 from ccrecall.search_hydrate import dedup_by_session, hydrate_cards
 from ccrecall.search_query import ScopeFilter
 from ccrecall.search_vector import execute_chunk_knn, get_vec_chunk_ids
@@ -1429,6 +1435,105 @@ class TestSearchSessionsFusionScopeRetry:
         assert results[0]["handle"] == "sess-fus"
         assert results[0]["score_raw"] is not None
         conn.close()
+
+
+class TestFusionKeywordWeight:
+    """The top keyword match isn't buried by sessions that sit deep in the keyword list (#290)."""
+
+    @pytest.mark.skipif(
+        not _vec_available(),
+        reason="sqlite-vec not available",
+    )
+    def test_top_keyword_hit_outranks_vector_hits_deep_in_the_keyword_list(self):
+        """30 sessions rank 1-30 by vector and 40-69 by keyword; the target is keyword #1 only.
+
+        With equal list weights each of the 30 scores 1/(60+v) + 1/(60+r) > 1/61, burying the
+        target at #31. Weighting the keyword list keeps an exact keyword hit on top.
+        """
+        conn = make_vec_conn()
+        fts_level = detect_fts_support(conn)
+        query_vec, near_vec, _mid_vec, far_vec = _scope_retry_vectors()
+        _sid, target_branch_id, _cid = _seed_retry_candidate(
+            conn, uuid="sess-keyword-target", content="exact phrase", embed_vec=far_vec
+        )
+        vector_hits = [
+            _seed_retry_candidate(conn, uuid=f"sess-vector-{idx}", content="related", embed_vec=near_vec)
+            for idx in range(30)
+        ]
+        fts_rows = [(target_branch_id, -10.0)]
+        fts_rows += [(-idx, -5.0) for idx in range(1, 39)]  # keyword ranks 2-39: ids with no session
+        fts_rows += [(branch_id, -1.0) for _sid, branch_id, _cid in vector_hits]
+        vec_rows = [(branch_id, 0.1, chunk_id) for _sid, branch_id, chunk_id in vector_hits]
+
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
+            patch("ccrecall.search_conversations.get_fts_branch_ids", return_value=fts_rows),
+            patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
+        ):
+            results, ranked = search_sessions(conn, "exact phrase", fts_level, max_results=5)
+
+        assert ranked is True
+        assert results[0]["session_uuid"] == "sess-keyword-target"
+        conn.close()
+
+    def _search_with_lists(self, fts_level, fts_ids, vec_ids, max_results=5):
+        conn = make_vec_conn()
+        query_vec, near_vec, _mid_vec, _far_vec = _scope_retry_vectors()
+        seeded = {
+            name: _seed_retry_candidate(conn, uuid=name, content="anything", embed_vec=near_vec)
+            for name in dict.fromkeys([*fts_ids, *vec_ids])
+        }
+        fts_rows = [(seeded[name][1], -1.0) for name in fts_ids]
+        vec_rows = [(seeded[name][1], 0.1, seeded[name][2]) for name in vec_ids]
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
+            patch("ccrecall.search_conversations.get_fts_branch_ids", return_value=fts_rows),
+            patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
+            patch("ccrecall.search_conversations.rrf_scored", wraps=rrf_scored) as fusion_mock,
+        ):
+            results, _ranked = search_sessions(conn, "anything", fts_level, max_results=max_results)
+        conn.close()
+        return [r["session_uuid"] for r in results], fusion_mock.call_args.kwargs["weights"]
+
+    @pytest.mark.skipif(
+        not _vec_available(),
+        reason="sqlite-vec not available",
+    )
+    def test_top_keyword_hit_keeps_a_shown_slot_when_fusion_ranks_it_lower(self):
+        """Keyword ranks 2-20 that are also vector ranks 1-19 outscore keyword #1 even at 3x.
+
+        The top keyword match still takes the last shown slot rather than falling to #20.
+        """
+        others = [f"sess-both-{idx:02}" for idx in range(19)]
+        uuids, weights = self._search_with_lists("fts5", ["sess-keyword-top", *others], others)
+
+        assert weights == [search_conversations.FTS_FUSION_WEIGHT, 1.0]
+        assert uuids == [*others[:4], "sess-keyword-top"]
+
+    @pytest.mark.skipif(
+        not _vec_available(),
+        reason="sqlite-vec not available",
+    )
+    def test_recency_ordered_keyword_list_gets_no_weight_or_slot(self):
+        """fts4 orders keyword matches by recency, so its first entry isn't a relevance signal."""
+        others = [f"sess-both-{idx:02}" for idx in range(19)]
+        uuids, weights = self._search_with_lists("fts4", ["sess-newest", *others], others)
+
+        assert weights == [1.0, 1.0]
+        assert "sess-newest" not in uuids
+
+
+class TestKeepInTop:
+    def test_moves_a_low_id_into_the_last_shown_slot(self):
+        assert keep_in_top([1, 2, 3, 4, 5, 6, 7], 7, 3) == [1, 2, 7, 3, 4, 5, 6]
+
+    def test_leaves_an_id_already_shown(self):
+        assert keep_in_top([1, 2, 3], 2, 3) == [1, 2, 3]
+
+    def test_leaves_ids_without_the_id_alone(self):
+        assert keep_in_top([1, 2, 3], 9, 2) == [1, 2, 3]
 
 
 # session dedup: two branches of one session → one result

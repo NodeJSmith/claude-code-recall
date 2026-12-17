@@ -29,6 +29,13 @@ OVERFETCH_FLOOR = 20
 # max_results. Start at 8 (generous chunks-per-session estimate).
 CHUNK_COLLAPSE_FACTOR = 8
 
+# The keyword list counts this many times the vector list in fusion. With equal weights,
+# a session ranked moderately in both lists outscores the top keyword match when that
+# match has no vector hit, and dozens of sessions typically sit in both lists (#290).
+# Weights of 3-4 scored best on scripts/recall_bench.py; heavier ones start losing the
+# lookups that only the vector side finds.
+FTS_FUSION_WEIGHT = 3.0
+
 
 def search_sessions(
     conn: sqlite3.Connection,
@@ -84,12 +91,18 @@ def search_sessions(
             chunk_results = get_vec_chunk_ids(cursor, query_vec, chunk_top_k, scope=scope)
             vec_branch_ids = [r[0] for r in chunk_results]
 
+            # Only BM25 (fts5) orders the keyword list by relevance; fts4 and LIKE order it by
+            # recency, so there it gets no extra weight and its first entry no reserved slot.
+            keyword_ranked = fts_level == "fts5"
+            fts_weight = FTS_FUSION_WEIGHT if keyword_ranked else 1.0
             # Score-returning fusion — branch_id → rrf_score (higher = better)
-            scored_pairs = rrf_scored([fts_ids, vec_branch_ids])
+            scored_pairs = rrf_scored([fts_ids, vec_branch_ids], weights=[fts_weight, 1.0])
             branch_rrf_scores: dict[int, float] = {bid: score for bid, score in scored_pairs}
             scored_branch_ids = [bid for bid, _ in scored_pairs]
 
             deduped_ids = dedup_by_session(cursor, scored_branch_ids)
+            if keyword_ranked and fts_ids:
+                deduped_ids = keep_in_top(deduped_ids, fts_ids[0], max_results)
             ordered_ids = deduped_ids[:max_results]
 
             # Observability: log under-fill so chronic collapse is visible
@@ -133,6 +146,19 @@ def search_sessions(
     cards = hydrate_cards(cursor, ordered_ids, branch_scores=branch_scores)
     log.info("Session search for %r returned %d result(s) (vector search off)", query, len(cards))
     return cards, ranked
+
+
+def keep_in_top(ids: list[int], keep: int, n: int) -> list[int]:
+    """ids with `keep` moved up to position n (the last shown slot) if it ranked below it.
+
+    The top keyword match gets this slot because fusion alone can still rank it under
+    sessions that appear in both lists (#290). An id absent from ids, such as a branch
+    dedup dropped for a better branch of its session, is left alone.
+    """
+    if keep not in ids or ids.index(keep) < n:
+        return ids
+    rest = [i for i in ids if i != keep]
+    return [*rest[: n - 1], keep, *rest[n - 1 :]]
 
 
 def search_messages(

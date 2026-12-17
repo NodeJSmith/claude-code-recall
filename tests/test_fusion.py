@@ -85,3 +85,9 @@ class TestRrfScored:
         """Id shared across more lists ranks above ids in fewer lists."""
         result = rrf_scored([[10, 20], [10, 30], [10, 40]])
         assert _ids(result)[0] == 10
+
+    def test_weights_scale_each_lists_contribution(self):
+        """Weighting a list lets its #1 beat an id that is deep in it but #1 in the other list."""
+        lists = [[1, *range(100, 138), 2], [2]]  # id 2: rank 40 in the first list, rank 1 in the second
+        assert _ids(rrf_scored(lists))[0] == 2
+        assert _ids(rrf_scored(lists, weights=[3.0, 1.0]))[0] == 1
