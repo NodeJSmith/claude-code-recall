@@ -4,6 +4,7 @@ import contextlib
 import functools
 import json
 import sqlite3
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -2860,3 +2861,88 @@ class TestMaxResultsCap:
             run_messages(query="test", max_results=999, db=db_path)
 
         assert mock_search.call_args.kwargs["max_results"] == 20
+
+
+class TestLeaveOutCurrentSession:
+    """The calling Claude Code session is dropped in SQL, before the result cutoff (#287)."""
+
+    def test_search_sessions_drops_the_excluded_session_and_still_fills_the_cutoff(self, dated_search_db):
+        results, _ranked = search_sessions(
+            dated_search_db,
+            "pytest",
+            fts_level=None,
+            max_results=1,
+            scope=ScopeFilter(exclude_session="sess-dated-new"),
+        )
+        assert [r["session_uuid"] for r in results] == ["sess-dated-old"]
+
+    def test_exclusion_matches_the_whole_uuid_not_a_prefix(self, dated_search_db):
+        results, _ranked = search_sessions(
+            dated_search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(exclude_session="sess-dated")
+        )
+        assert {r["session_uuid"] for r in results} == {"sess-dated-old", "sess-dated-new"}
+
+    @pytest.mark.skipif(not _vec_available(), reason="sqlite-vec not available")
+    def test_search_messages_drops_the_excluded_sessions_exchanges(self):
+        conn = make_vec_conn()
+        query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
+        for uuid in ("sess-current", "sess-past"):
+            branch_id = _seed_dated_branch(conn, uuid, "2025-01-01T10:00:00Z", f"{uuid} content")
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO chunks (branch_id, exchange_index, content_hash, first_message_uuid,
+                                     timestamp, user_text, assistant_text, embedding_version, embedding_model)
+                VALUES (?, 0, ?, ?, '2025-01-01T10:00:00Z', 'user', 'assistant', ?, ?)
+                """,
+                (branch_id, f"h-{uuid}", f"first-{uuid}", EMBEDDING_VERSION, EMBEDDING_MODEL),
+            )
+            upsert_chunk_vec(cursor, cursor.lastrowid, query_vec)
+        conn.commit()
+
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
+        ):
+            snippets, _ranked = search_messages(
+                conn, "test query", max_results=1, scope=ScopeFilter(exclude_session="sess-current")
+            )
+
+        assert [s["session_uuid"] for s in snippets] == ["sess-past"]
+        conn.close()
+
+    @pytest.mark.parametrize("entrypoint", ["search_sessions", "search_messages"])
+    def test_cli_runs_leave_out_the_session_named_by_claude_code(self, entrypoint, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-current")
+        db_path = _empty_db(tmp_path)
+        with patch(f"ccrecall.search_cli.{entrypoint}", return_value=([], False)) as searched:
+            if entrypoint == "search_sessions":
+                run(query="test", db=db_path)
+            else:
+                run_messages(query="test", db=db_path)
+        assert searched.call_args.kwargs["scope"].exclude_session == "sess-current"
+
+    @pytest.mark.parametrize(
+        ("kwargs", "env"),
+        [
+            pytest.param({"include_current": True}, "sess-current", id="include-current"),
+            pytest.param({"session": "sess-current"}, "sess-current", id="session-named-explicitly"),
+            pytest.param({}, None, id="not-inside-claude-code"),
+        ],
+    )
+    def test_cli_run_keeps_every_session_when(self, kwargs, env, tmp_path, monkeypatch):
+        if env is not None:
+            monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", env)
+        db_path = _empty_db(tmp_path)
+        with patch("ccrecall.search_cli.search_sessions", return_value=([], False)) as searched:
+            run(query="test", db=db_path, **kwargs)
+        assert searched.call_args.kwargs["scope"].exclude_session is None
+
+
+def _empty_db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "test.db"
+    c = sqlite3.connect(str(db_path))
+    c.executescript(SCHEMA_CORE)
+    c.commit()
+    c.close()
+    return db_path

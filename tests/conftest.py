@@ -51,6 +51,15 @@ time.sleep(120)
 
 
 @pytest.fixture(autouse=True)
+def _outside_claude_code(monkeypatch) -> None:
+    """Unset the session id Claude Code exports, so a run from inside a session behaves like CI.
+
+    search, search-messages and recent leave that session out of their results (#287).
+    """
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_runtime_dir(tmp_path, monkeypatch) -> None:
     """Redirect the known ccrecall runtime-dir write sites to this test's tmp_path.
 
