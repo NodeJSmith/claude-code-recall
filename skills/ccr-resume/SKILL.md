@@ -21,7 +21,7 @@ Once you've read the tail, check what actually landed (the working tree, commits
 
 ## Reading the prior session
 
-`ccrecall tail` picks the prior session (the second-newest transcript for this directory, since the newest is this one) and prints:
+`ccrecall tail` picks the prior session (the newest transcript for this directory other than this one) and prints:
 
 - its last user instruction
 - its last few events
@@ -30,7 +30,7 @@ Once you've read the tail, check what actually landed (the working tree, commits
 
 `--lines N` shows more events. `--full` replaces the event list with the untruncated messages. For the whole conversation, run `ccrecall recent --session <id>`.
 
-The SessionStart context may also name the prior session. After a `/clear` (its `Source:` line says `clear`), that block names exactly the session that was cleared, while `tail` guesses by recency. When it disagrees with `tail`'s pick, trust it: run `ccrecall tail --list` (which marks this session `<- current`) and then `ccrecall tail <id-substring>`. If `tail` finds nothing, the transcript is gone or the directory moved. `ccrecall recent --path <dir>` still has the stored conversation. Don't fill the gap from disk state. Say what you couldn't recover.
+The SessionStart context may also name the prior session. After a `/clear` (its `Source:` line says `clear`), that block names exactly the session that was cleared, while `tail` takes the newest transcript other than this one. When it disagrees with `tail`'s pick, trust it: run `ccrecall tail --list` (which marks this session `<- current`) and then `ccrecall tail <id-substring>`. If `tail` finds nothing, the transcript is gone or the directory moved. `ccrecall recent --path <dir>` still has the stored conversation. Don't fill the gap from disk state. Say what you couldn't recover.
 
 Anything the prior session was watching or running may have stopped with it, especially after a crash or shutdown. That covers CI watches, a PR it meant to merge when green, background jobs, and dev servers. Check where each one stands now instead of assuming it finished or is still being watched.
 

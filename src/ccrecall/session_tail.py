@@ -10,6 +10,7 @@ module owns tail rendering and the CLI orchestrator.
 from collections import deque
 from pathlib import Path
 
+from ccrecall.config import running_session_id
 from ccrecall.content import extract_text_content
 from ccrecall.errors import emit_error_return
 from ccrecall.parsing import (
@@ -266,13 +267,17 @@ def run(
             remediation=f"Expected {pdir}. Use --cwd to specify a different project path.",
         )
 
+    running = running_session_id()
+
     if list_sessions:
         for pdir in valid_dirs:
             sessions = list_transcripts(pdir)
             if sessions:
-                print(f"Sessions in {pdir.name} (newest first; newest is the current session):")
-                for i, p in enumerate(sessions):
-                    marker = "  <- current" if i == 0 else ""
+                current = running or sessions[0].stem
+                note = "" if running else "; newest is taken as the current session"
+                print(f"Sessions in {pdir.name} (newest first{note}):")
+                for p in sessions:
+                    marker = "  <- current" if p.stem == current else ""
                     print(f"  {p.stem[:8]}  {first_typed_preview(p)}{marker}")
                 return 0
         return emit_error_return(
@@ -282,7 +287,9 @@ def run(
             remediation="Run a Claude Code session in this project first, then retry.",
         )
 
-    target = _resolve_across_dirs(valid_dirs, selector, branch_hint=branch_hint if not selector else None)
+    target = _resolve_across_dirs(
+        valid_dirs, selector, branch_hint=branch_hint if not selector else None, running=running
+    )
 
     if target is None and selector:
         target = resolve_target_global(selector)

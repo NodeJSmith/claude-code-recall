@@ -804,3 +804,21 @@ class TestRunningSessionFromEnv:
         marked = [line for line in capsys.readouterr().out.splitlines() if "<- current" in line]
         assert len(marked) == 1
         assert "other-se" in marked[0]
+
+    def test_primary_dir_holding_only_the_running_session_falls_through(self, tmp_path):
+        primary, fallback = tmp_path / "primary", tmp_path / "fallback"
+        self._write(primary, "running-session", "2026-07-13T11:00:00Z")
+        prior = self._write(fallback, "prior", "2026-07-13T09:00:00Z")
+        assert _resolve_across_dirs([primary, fallback], None, running="running-session") == prior
+
+    def test_selector_can_still_name_the_running_session(self, tmp_path):
+        running = self._write(tmp_path, "running-session", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "other-session", "2026-07-13T09:00:00Z")
+        assert resolve_target(tmp_path, "running", running="running-session") == running
+
+    def test_list_marks_nothing_when_the_env_session_is_elsewhere(self, tmp_path, monkeypatch, capsys):
+        self._write(tmp_path, "other-session", "2026-07-13T11:00:00Z")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "elsewhere")
+        monkeypatch.setattr("ccrecall.session_tail._build_search_dirs", lambda _cwd: ([tmp_path], None))
+        assert run(list_sessions=True, cwd=str(tmp_path)) == 0
+        assert "<- current" not in capsys.readouterr().out

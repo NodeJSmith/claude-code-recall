@@ -30,6 +30,9 @@ CONFIG_PATH = RUNTIME_DIR / "config.json"
 # Claude Code transcript directory
 DEFAULT_PROJECTS_DIR = CLAUDE_CONFIG_DIR / "projects"
 
+# Claude Code exports the running session's UUID to every command an agent runs.
+CURRENT_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
+
 # The fixed cwd every recap-generation call runs from. Import always skips the
 # Claude Code project directory this maps to, so a call that leaves a transcript
 # behind (if --no-session-persistence ever stops working) is never imported.
@@ -262,3 +265,8 @@ def log_hook_exception(context: str) -> None:
     """
     with contextlib.suppress(Exception):
         setup_logging(load_settings(), process_name=context).exception("%s hook failed", context)
+
+
+def running_session_id() -> str | None:
+    """The UUID of the Claude Code session running this command, or None outside one."""
+    return os.environ.get(CURRENT_SESSION_ENV) or None
