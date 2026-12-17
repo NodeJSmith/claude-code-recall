@@ -1380,6 +1380,47 @@ class TestSearchSessionsFusionScopeRetry:
         conn.close()
 
 
+class TestFusionKeywordWeight:
+    """The top keyword match isn't buried by sessions that sit deep in the keyword list (#290)."""
+
+    @pytest.mark.skipif(
+        not _vec_available(),
+        reason="sqlite-vec not available",
+    )
+    def test_top_keyword_hit_outranks_vector_hits_deep_in_the_keyword_list(self):
+        """30 sessions rank 1-30 by vector and 40-69 by keyword; the target is keyword #1 only.
+
+        With equal list weights each of the 30 scores 1/(60+v) + 1/(60+r) > 1/61, burying the
+        target at #31. Weighting the keyword list keeps an exact keyword hit on top.
+        """
+        conn = make_vec_conn()
+        fts_level = detect_fts_support(conn)
+        query_vec, near_vec, _mid_vec, far_vec = _scope_retry_vectors()
+        _sid, target_branch_id, _cid = _seed_retry_candidate(
+            conn, uuid="sess-keyword-target", content="exact phrase", embed_vec=far_vec
+        )
+        vector_hits = [
+            _seed_retry_candidate(conn, uuid=f"sess-vector-{idx}", content="related", embed_vec=near_vec)
+            for idx in range(30)
+        ]
+        fts_rows = [(target_branch_id, -10.0)]
+        fts_rows += [(-idx, -5.0) for idx in range(1, 39)]  # keyword ranks 2-39: ids with no session
+        fts_rows += [(branch_id, -1.0) for _sid, branch_id, _cid in vector_hits]
+        vec_rows = [(branch_id, 0.1, chunk_id) for _sid, branch_id, chunk_id in vector_hits]
+
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
+            patch("ccrecall.search_conversations.get_fts_branch_ids", return_value=fts_rows),
+            patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
+        ):
+            results, ranked = search_sessions(conn, "exact phrase", fts_level, max_results=5)
+
+        assert ranked is True
+        assert results[0]["session_uuid"] == "sess-keyword-target"
+        conn.close()
+
+
 # session dedup: two branches of one session → one result
 
 
