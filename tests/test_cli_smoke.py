@@ -203,6 +203,7 @@ class TestCmdRecent:
             output_format="markdown",
             verbose=False,
             include_notifications=False,
+            include_current=False,
             db=DEFAULT_DB_PATH,
         )
 
@@ -236,6 +237,7 @@ class TestCmdSearch:
             output_format="markdown",
             verbose=False,
             include_notifications=False,
+            include_current=False,
             db=DEFAULT_DB_PATH,
         )
 
@@ -268,6 +270,7 @@ class TestCmdSearch:
             output_format="markdown",
             verbose=False,
             include_notifications=False,
+            include_current=False,
             db=DEFAULT_DB_PATH,
         )
 
@@ -308,6 +311,21 @@ class TestCmdSearch:
             app(["search", "-q", "test", "-n", "21"], exit_on_error=False, print_error=False)
 
 
+@pytest.mark.parametrize(
+    ("argv", "target"),
+    [
+        (["search", "auth bug"], "search_mod.run"),
+        (["search-messages", "auth bug"], "search_mod.run_messages"),
+        (["recent"], "recent_chats_mod.run"),
+    ],
+)
+def test_app_passes_include_current(argv, target):
+    with patch(f"ccrecall.cli.commands.{target}") as mock_run, pytest.raises(SystemExit) as exc_info:
+        app([*argv, "--include-current"], exit_on_error=False, print_error=False)
+    assert exc_info.value.code == 0
+    assert mock_run.call_args.kwargs["include_current"] is True
+
+
 class TestCmdBackfillEmbeddingsFlags:
     def test_removed_status_flag_is_usage_error(self):
         with patch("ccrecall.cli.commands.backfill_embeddings_mod.run") as mock_run, pytest.raises(CycloptsError):
@@ -342,6 +360,7 @@ class TestCmdSearchMessages:
             output_format="markdown",
             verbose=False,
             include_notifications=False,
+            include_current=False,
             db=DEFAULT_DB_PATH,
         )
 
@@ -371,6 +390,7 @@ class TestCmdSearchMessages:
             output_format="markdown",
             verbose=False,
             include_notifications=False,
+            include_current=False,
             db=DEFAULT_DB_PATH,
         )
 

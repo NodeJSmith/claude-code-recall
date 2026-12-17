@@ -4,12 +4,16 @@ Owns the scope filter clause shared by every search rung (FTS, LIKE, chunk-KNN)
 and the keyword branch-id lookup that ranks or recency-orders on it.
 """
 
+import os
 import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ccrecall.db import escape_like
+
+# Claude Code exports the running session's UUID to every command an agent runs.
+CURRENT_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,7 @@ class ScopeFilter:
     ``projects`` accepts any sequence at construction (callers commonly pass a
     ``list[str]``) but is normalized to a tuple in ``__post_init__`` — frozen=True
     only blocks reassigning the field, not mutating a list stored in it.
+    ``session_id`` is a prefix to keep; ``exclude_session`` is one whole UUID to drop.
     """
 
     projects: Sequence[str] | None = None
@@ -26,6 +31,7 @@ class ScopeFilter:
     path: str | None = None
     before: str | None = None
     after: str | None = None
+    exclude_session: str | None = None
 
     def __post_init__(self) -> None:
         if self.projects is not None:
@@ -33,6 +39,39 @@ class ScopeFilter:
 
 
 EMPTY_SCOPE = ScopeFilter()
+
+
+def session_to_leave_out(running: str | None, *, include_current: bool, session: str | None) -> str | None:
+    """The session a search or `recent` drops: the one running it, unless the caller asked for it (#287).
+
+    That session has just discussed whatever is being searched for, so it would outrank the
+    past session the caller wants. None when the caller opts back in (--include-current),
+    names a session to read (--session), or isn't running inside a session.
+    """
+    if include_current or session:
+        return None
+    return running or None
+
+
+def cli_scope(
+    *,
+    projects: Sequence[str] | None,
+    session: str | None,
+    path: str | None,
+    before: str | None,
+    after: str | None,
+    include_current: bool,
+) -> ScopeFilter:
+    """The scope for a search/search-messages/recent run, leaving out the Claude Code session running it."""
+    running = os.environ.get(CURRENT_SESSION_ENV)
+    return ScopeFilter(
+        projects=projects,
+        session_id=session,
+        path=path,
+        before=before,
+        after=after,
+        exclude_session=session_to_leave_out(running, include_current=include_current, session=session),
+    )
 
 
 def sanitize_fts_term(term: str) -> str:
@@ -64,7 +103,7 @@ def scope_filter_clause(scope: ScopeFilter) -> tuple[str, list]:
     The fragment assumes the query's FROM aliases sessions as ``s``, projects
     as ``p``, and branches as ``b``. The fragment leads with a space when
     non-empty; params are ordered projects -> session -> path -> before -> after
-    to match the clause order. Single source of truth for the scope predicates
+    -> exclude_session to match the clause order. Single source of truth for the scope predicates
     shared by the FTS, LIKE, chunk-KNN, and recent-chats queries. before/after
     filter on b.started_at (branch-level) and are assumed already validated by
     dates.validate_date_boundaries — this function does not parse or reformat
@@ -88,6 +127,9 @@ def scope_filter_clause(scope: ScopeFilter) -> tuple[str, list]:
     if scope.after:
         clauses.append("b.started_at > ?")
         params.append(scope.after)
+    if scope.exclude_session:
+        clauses.append("s.uuid != ?")
+        params.append(scope.exclude_session)
     fragment = "".join(f" AND {clause}" for clause in clauses)
     return fragment, params
 

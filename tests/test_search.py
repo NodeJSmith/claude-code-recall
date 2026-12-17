@@ -2911,6 +2911,36 @@ class TestLeaveOutCurrentSession:
         assert [s["session_uuid"] for s in snippets] == ["sess-past"]
         conn.close()
 
+    @pytest.mark.skipif(not _vec_available(), reason="sqlite-vec not available")
+    def test_knn_widens_its_window_when_the_excluded_session_fills_it(self):
+        conn = make_vec_conn()
+        query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
+        farther_vec = [0.5 / EMBEDDING_DIM**0.5] * (EMBEDDING_DIM // 2) + [1.5 / EMBEDDING_DIM**0.5] * (
+            EMBEDDING_DIM // 2
+        )
+        current = _seed_dated_branch(conn, "sess-current", "2025-01-01T10:00:00Z", "current")
+        past = _seed_dated_branch(conn, "sess-past", "2025-01-01T10:00:00Z", "past")
+        cursor = conn.cursor()
+        for index, (branch_id, vec) in enumerate([(current, query_vec)] * 4 + [(past, farther_vec)]):
+            cursor.execute(
+                """
+                INSERT INTO chunks (branch_id, exchange_index, content_hash, first_message_uuid,
+                                     timestamp, user_text, assistant_text, embedding_version, embedding_model)
+                VALUES (?, ?, ?, ?, '2025-01-01T10:00:00Z', 'user', 'assistant', ?, ?)
+                """,
+                (branch_id, index, f"h-{index}", f"first-{index}", EMBEDDING_VERSION, EMBEDDING_MODEL),
+            )
+            upsert_chunk_vec(cursor, cursor.lastrowid, vec)
+        conn.commit()
+
+        # A first window of 2 holds only the excluded session's nearer chunks.
+        rows = execute_chunk_knn(
+            conn.cursor(), query_vec, top_k=2, scope=ScopeFilter(exclude_session="sess-current"), target_results=1
+        )
+
+        assert [branch_id for _chunk, branch_id, _dist in rows] == [past]
+        conn.close()
+
     @pytest.mark.parametrize("entrypoint", ["search_sessions", "search_messages"])
     def test_cli_runs_leave_out_the_session_named_by_claude_code(self, entrypoint, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-current")

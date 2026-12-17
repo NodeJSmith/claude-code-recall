@@ -53,6 +53,15 @@ _NOTIFS = Annotated[
     bool, _FLAG, Parameter(name=["--include-notifications"], help="Include task notification messages.")
 ]
 _DB = Annotated[Path, Parameter(name=["--db"], help="Database path.")]
+# search/search-messages/recent leave out the Claude Code session running them (#287).
+_INCLUDE_CURRENT = Annotated[
+    bool,
+    _FLAG,
+    Parameter(
+        name=["--include-current"],
+        help="Keep the Claude Code session running this command in the results (left out by default).",
+    ),
+]
 # Shared across recent/search/search-messages so help text and semantics can't drift
 # between commands. Validated by ccrecall.dates.validate_date_boundaries at runtime
 # (accepts YYYY-MM-DD or a full ISO-8601 instant); an unparseable value exits 2
@@ -61,7 +70,10 @@ _BEFORE = Annotated[str | None, Parameter(help="Sessions started before this dat
 _AFTER = Annotated[str | None, Parameter(help="Sessions started after this date/datetime (ISO).")]
 # Shared across recent/search/search-messages so filter help text can't drift
 # between commands.
-_SESSION = Annotated[str | None, Parameter(help="Filter by session UUID (prefix match).")]
+_SESSION = Annotated[
+    str | None,
+    Parameter(help="Filter by session UUID (prefix match). Keeps the running session if it matches."),
+]
 _PROJECT = Annotated[str | None, Parameter(help="Filter by project name(s), comma-separated.")]
 _PATH = Annotated[str | None, Parameter(help="Filter by cwd substring (e.g. worktree name).")]
 # Default for `tail -n`, sourced from session_tail so the two never drift.
@@ -450,6 +462,7 @@ def cmd_recent(
     path: _PATH = None,
     verbose: _VERBOSE = False,
     include_notifications: _NOTIFS = False,
+    include_current: _INCLUDE_CURRENT = False,
     db: _DB = DEFAULT_DB_PATH,
     ctx: CLIContextParam = DEFAULT_CLI_CONTEXT,
 ) -> None:
@@ -469,6 +482,7 @@ def cmd_recent(
         output_format=ctx.output_format,
         verbose=verbose,
         include_notifications=include_notifications,
+        include_current=include_current,
         db=db,
     )
 
@@ -498,6 +512,7 @@ def cmd_search(
     after: _AFTER = None,
     verbose: _VERBOSE = False,
     include_notifications: _NOTIFS = False,
+    include_current: _INCLUDE_CURRENT = False,
     db: _DB = DEFAULT_DB_PATH,
     ctx: CLIContextParam = DEFAULT_CLI_CONTEXT,
 ) -> None:
@@ -525,6 +540,7 @@ def cmd_search(
         output_format=ctx.output_format,
         verbose=verbose,
         include_notifications=include_notifications,
+        include_current=include_current,
         db=db,
     )
 
@@ -553,6 +569,7 @@ def cmd_search_messages(
     after: _AFTER = None,
     verbose: _VERBOSE = False,
     include_notifications: _NOTIFS = False,
+    include_current: _INCLUDE_CURRENT = False,
     db: _DB = DEFAULT_DB_PATH,
     ctx: CLIContextParam = DEFAULT_CLI_CONTEXT,
 ) -> None:
@@ -583,6 +600,7 @@ def cmd_search_messages(
         output_format=ctx.output_format,
         verbose=verbose,
         include_notifications=include_notifications,
+        include_current=include_current,
         db=db,
     )
 

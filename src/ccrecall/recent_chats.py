@@ -13,7 +13,7 @@ from ccrecall.db import get_connection, has_tool_counts, parse_project_filter, r
 from ccrecall.db_vec import fetch_branch_messages
 from ccrecall.errors import emit_error
 from ccrecall.formatting import format_json_sessions, format_markdown_session
-from ccrecall.search_query import EMPTY_SCOPE, ScopeFilter, scope_filter_clause
+from ccrecall.search_query import EMPTY_SCOPE, ScopeFilter, cli_scope, scope_filter_clause
 from ccrecall.serialization import decode_json_column
 
 # Upper bound on --n, single-sourced here and referenced by the CLI validator
@@ -138,6 +138,7 @@ def run(
     output_format: str = "markdown",
     verbose: bool = False,
     include_notifications: bool = False,
+    include_current: bool = False,
     db: Path = DEFAULT_DB_PATH,
 ) -> None:
     """Get recent conversation sessions."""
@@ -159,7 +160,9 @@ def run(
             remediation="Run ccrecall import or start a session with the ccrecall plugin installed.",
         )
 
-    scope = ScopeFilter(projects=projects, session_id=session, path=path, before=before, after=after)
+    scope = cli_scope(
+        projects=projects, session=session, path=path, before=before, after=after, include_current=include_current
+    )
 
     try:
         settings = resolve_db_settings(db)

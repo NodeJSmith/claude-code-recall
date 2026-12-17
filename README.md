@@ -218,6 +218,8 @@ These are the `ccrecall` subcommands the `/ccr-*` skills invoke. You can run the
 | `ccrecall show-recaps` | Prints each given session's recap from the database, without calling Claude |
 | `ccrecall backfill tool-content` | Opt-in re-parse of already-synced sessions' JSONL files to populate `messages.tool_content` for rows synced before tool-content extraction existed. Not auto-spawned. Supports `--days N` / `--limit N`; resets `embedding_version` on touched branches so `backfill embeddings` re-embeds them. Resumable |
 
+Run inside Claude Code, `recent`, `search` and `search-messages` leave out the session running them, which Claude Code names in `CLAUDE_CODE_SESSION_ID`. That session has just discussed whatever you're searching for, so it would otherwise crowd out the past session you want. Pass `--include-current` to keep it, or `--session <id>` to read it.
+
 ## Data flow
 
 ```

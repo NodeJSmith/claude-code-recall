@@ -24,7 +24,7 @@ from ccrecall.formatting import (
 from ccrecall.models import LOGGER_NAME
 from ccrecall.schema import detect_fts_support
 from ccrecall.search_conversations import compute_caveat, search_messages, search_sessions
-from ccrecall.search_query import ScopeFilter
+from ccrecall.search_query import cli_scope
 
 log = logging.getLogger(LOGGER_NAME)
 
@@ -69,6 +69,7 @@ def run_messages(
     output_format: str = "markdown",
     verbose: bool = False,  # noqa: ARG001 — accepted for CLI symmetry; B has no session-level metadata to expand
     include_notifications: bool = False,  # noqa: ARG001 — accepted for surface symmetry; moot on B (no fetch)
+    include_current: bool = False,
     db: Path = DEFAULT_DB_PATH,
 ) -> None:
     """Search matched exchanges (Entrypoint B — chunk-KNN without rollup).
@@ -93,7 +94,9 @@ def run_messages(
             remediation="Run ccrecall import or start a session with the ccrecall plugin installed.",
         )
 
-    scope = ScopeFilter(projects=projects, session_id=session, path=path, before=before, after=after)
+    scope = cli_scope(
+        projects=projects, session=session, path=path, before=before, after=after, include_current=include_current
+    )
 
     try:
         settings = resolve_db_settings(db)
@@ -130,6 +133,7 @@ def run(
     output_format: str = "markdown",
     verbose: bool = False,
     include_notifications: bool = False,  # noqa: ARG001 — accepted for CLI compat; A-path has no transcript hydration
+    include_current: bool = False,
     db: Path = DEFAULT_DB_PATH,
 ) -> None:
     """Search conversation sessions (keyword + chunk-vector fusion)."""
@@ -158,7 +162,9 @@ def run(
             remediation="Run ccrecall import or start a session with the ccrecall plugin installed.",
         )
 
-    scope = ScopeFilter(projects=projects, session_id=session, path=path, before=before, after=after)
+    scope = cli_scope(
+        projects=projects, session=session, path=path, before=before, after=after, include_current=include_current
+    )
 
     try:
         settings = resolve_db_settings(db)

@@ -23,6 +23,7 @@ from ccrecall.health import clear_embedding_failure, record_embedding_failure
 from ccrecall.hooks import import_conversations
 from ccrecall.ingestion_status import STALE_TAIL_SECONDS
 from ccrecall.schema import SCHEMA
+from ccrecall.search_query import CURRENT_SESSION_ENV
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
@@ -56,7 +57,7 @@ def _outside_claude_code(monkeypatch) -> None:
 
     search, search-messages and recent leave that session out of their results (#287).
     """
-    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv(CURRENT_SESSION_ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)
