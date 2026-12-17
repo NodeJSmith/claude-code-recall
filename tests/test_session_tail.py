@@ -22,6 +22,7 @@ from ccrecall.session_tail import (
     load_tail_entries,
     resolve_target,
     resolve_target_global,
+    run,
     transcript_dir,
     typed_instruction,
 )
@@ -745,3 +746,61 @@ class TestPickBranchMatch:
         a = self._write(tmp_path, "a", branch="main")
         b = self._write(tmp_path, "b", branch="other")
         assert _pick_branch_match([a, b], "nonexistent") == a
+
+
+class TestRunningSessionFromEnv:
+    """With CLAUDE_CODE_SESSION_ID set, tail knows the running session instead of guessing (#293)."""
+
+    def _write(self, pdir: Path, stem: str, ts: str) -> Path:
+        pdir.mkdir(parents=True, exist_ok=True)
+        path = pdir / f"{stem}.jsonl"
+        path.write_text(json.dumps({"type": "user", "uuid": "u", "message": {}, "timestamp": ts}) + "\n")
+        return path
+
+    def test_newer_session_elsewhere_is_the_prior_one_not_the_running_one(self, tmp_path):
+        # Another session in the same project wrote after the running one.
+        other = self._write(tmp_path, "other-session", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "running-session", "2026-07-13T10:00:00Z")
+        self._write(tmp_path, "older-session", "2026-07-13T09:00:00Z")
+        assert resolve_target(tmp_path, None, running="running-session") == other
+
+    def test_running_session_absent_from_the_dir_leaves_the_newest(self, tmp_path):
+        newest = self._write(tmp_path, "newest", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "older", "2026-07-13T09:00:00Z")
+        assert resolve_target(tmp_path, None, running="elsewhere") == newest
+
+    def test_fallback_dir_skips_the_running_session(self, tmp_path):
+        primary, fallback = tmp_path / "primary", tmp_path / "fallback"
+        primary.mkdir()
+        self._write(fallback, "running-session", "2026-07-13T11:00:00Z")
+        prior = self._write(fallback, "prior", "2026-07-13T09:00:00Z")
+        assert _resolve_across_dirs([primary, fallback], None, running="running-session") == prior
+
+    def test_run_resolves_with_the_env_session(self, tmp_path, monkeypatch):
+        other = self._write(tmp_path, "other-session", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "running-session", "2026-07-13T10:00:00Z")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "running-session")
+        monkeypatch.setattr("ccrecall.session_tail._build_search_dirs", lambda _cwd: ([tmp_path], None))
+        shown: list[Path] = []
+        monkeypatch.setattr("ccrecall.session_tail.emit", lambda path, _n, full=False: shown.append(path) or 0)
+        assert run(cwd=str(tmp_path)) == 0
+        assert shown == [other]
+
+    def test_list_marks_the_env_session_not_the_newest(self, tmp_path, monkeypatch, capsys):
+        self._write(tmp_path, "other-session", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "running-session", "2026-07-13T10:00:00Z")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "running-session")
+        monkeypatch.setattr("ccrecall.session_tail._build_search_dirs", lambda _cwd: ([tmp_path], None))
+        assert run(list_sessions=True, cwd=str(tmp_path)) == 0
+        marked = [line for line in capsys.readouterr().out.splitlines() if "<- current" in line]
+        assert len(marked) == 1
+        assert "running-" in marked[0]
+
+    def test_list_without_env_still_marks_the_newest(self, tmp_path, monkeypatch, capsys):
+        self._write(tmp_path, "other-session", "2026-07-13T11:00:00Z")
+        self._write(tmp_path, "running-session", "2026-07-13T10:00:00Z")
+        monkeypatch.setattr("ccrecall.session_tail._build_search_dirs", lambda _cwd: ([tmp_path], None))
+        assert run(list_sessions=True, cwd=str(tmp_path)) == 0
+        marked = [line for line in capsys.readouterr().out.splitlines() if "<- current" in line]
+        assert len(marked) == 1
+        assert "other-se" in marked[0]
