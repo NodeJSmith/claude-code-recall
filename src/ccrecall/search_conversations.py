@@ -29,6 +29,13 @@ OVERFETCH_FLOOR = 20
 # max_results. Start at 8 (generous chunks-per-session estimate).
 CHUNK_COLLAPSE_FACTOR = 8
 
+# The keyword list counts this many times the vector list in fusion. With equal weights,
+# a session ranked moderately in both lists outscores the top keyword match when that
+# match has no vector hit, and dozens of sessions typically sit in both lists (#290).
+# Weights of 3-4 scored best on scripts/recall_bench.py; heavier ones start losing the
+# lookups that only the vector side finds.
+FTS_FUSION_WEIGHT = 3.0
+
 
 def search_sessions(
     conn: sqlite3.Connection,
@@ -85,7 +92,7 @@ def search_sessions(
             vec_branch_ids = [r[0] for r in chunk_results]
 
             # Score-returning fusion — branch_id → rrf_score (higher = better)
-            scored_pairs = rrf_scored([fts_ids, vec_branch_ids])
+            scored_pairs = rrf_scored([fts_ids, vec_branch_ids], weights=[FTS_FUSION_WEIGHT, 1.0])
             branch_rrf_scores: dict[int, float] = {bid: score for bid, score in scored_pairs}
             scored_branch_ids = [bid for bid, _ in scored_pairs]
 
