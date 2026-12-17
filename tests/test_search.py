@@ -1046,6 +1046,7 @@ class TestAdaptiveChunkKnn:
         executed = zip(cursor.executed_sql, cursor.executed_params, strict=True)
         knn_ks = [params[1] for sql, params in executed if "MATCH" in sql]
         assert max(knn_ks) <= search_vector.SQLITE_VEC_MAX_K
+        assert search_vector.SQLITE_VEC_MAX_K in knn_ks, "the corpus no longer drives the window to the cap"
         conn.close()
 
     @pytest.mark.skipif(

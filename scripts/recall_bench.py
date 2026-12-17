@@ -16,7 +16,7 @@ Read the numbers as relative, for comparing two versions of search, not as absol
 - Only lookups that succeeded become cases, so lookups the agent gave up on are missing.
 - The replay is "as of" the question only by session start time. A target session's stored
   text includes anything it said after the question was asked.
-- Replays ask for RANK_DEPTH results, not the agent's 5. The vector overfetch window scales
+- Replays ask for at least RANK_DEPTH results, not the agent's 5. The vector overfetch window scales
   with that, so fused ranks can differ slightly from what the agent saw.
 
 Cases hold the user's own prompts, so they live under ~/.ccrecall/bench/ and never in the
@@ -51,6 +51,7 @@ DEFAULT_CASES = BENCH_DIR / "cases.jsonl"
 RUNS_DIR = BENCH_DIR / "runs"
 
 RANK_DEPTH = 20
+MESSAGE_FETCH = RANK_DEPTH * 5
 QUESTION_QUERY_CHARS = 300
 SEARCH_MODES = ("search", "search-messages")
 # Sessions run from a scratch dir are automated jobs (digests, test harnesses), not lookups.
@@ -107,13 +108,13 @@ def make_step(command: str, result: tuple[str, bool] | None) -> dict:
 def iter_episodes(path: Path) -> Iterator[dict]:
     """Yield each user turn in a transcript that ran a ccrecall command, with its steps in order."""
     results = result_texts(path)
-    prompt, episode = "", None
+    prompt, prompt_at, episode = "", None, None
     for entry in parse_jsonl_file(path):
         typed = typed_instruction(entry)
         if typed is not None:
             if episode:
                 yield episode
-            prompt, episode = typed, None
+            prompt, prompt_at, episode = typed, entry.get("timestamp"), None
             continue
         for block in tool_use_blocks(entry, "Bash"):
             command = (block.get("input") or {}).get("command")
@@ -123,7 +124,7 @@ def iter_episodes(path: Path) -> Iterator[dict]:
                 episode = {
                     "session": path.stem,
                     "cwd": entry.get("cwd") or "",
-                    "asked_at": entry.get("timestamp"),
+                    "asked_at": prompt_at or entry.get("timestamp"),
                     "prompt": prompt,
                     "steps": [],
                 }
@@ -170,14 +171,22 @@ def parse_query(args: str) -> dict | None:
     query = parsed.get("query", "")
     if not query.strip() or "$" in query:
         return None
+    try:
+        validate_date_boundaries(parsed.get("before"), parsed.get("after"))
+    except ValueError:
+        return None  # the CLI rejected these dates too, so the agent got no results from it
     return parsed
+
+
+def opens_session(sub: str, args: str) -> bool:
+    return sub == "tail" or (sub == "recent" and "--session" in args)
 
 
 def opened_handle(steps: list[dict], own_handle: str) -> str | None:
     """The last session the agent opened with `tail <h>` or `recent --session <h>`, other than its own."""
     for step in reversed(steps):
         for sub, args in reversed(step["calls"]):
-            if sub == "tail" or (sub == "recent" and "--session" in args):
+            if opens_session(sub, args):
                 for handle in HANDLE.findall(args):
                     if handle != own_handle:
                         return handle
@@ -204,7 +213,11 @@ def to_case(ep: dict) -> dict | None:
             if sub in SEARCH_MODES and (q := parse_query(args)) is not None
         ]
         queries.extend(searches)
-        if searches and surfaced_at is None and target in step["handles"]:
+        # A step that also opens a session prints that session's handle, so its output can't
+        # show which handles the searches returned. Searches chained in one step all count:
+        # the agent wrote them together, before seeing any of their results.
+        opens = any(opens_session(sub, args) for sub, args in step["calls"])
+        if searches and not opens and surfaced_at is None and target in step["handles"]:
             surfaced_at = len(queries)
     if surfaced_at is None:
         return None
@@ -249,18 +262,28 @@ def mine(
 
 
 def rank_sessions(conn, fts_level: str | None, q: dict, scope: ScopeFilter) -> list[str]:
-    """Session UUIDs in result order, deduplicated, for one replayed query."""
+    """Session UUIDs in result order, deduplicated, for one replayed query.
+
+    Fetches past RANK_DEPTH so that leaving out the asking session still leaves RANK_DEPTH
+    others: one extra session for `search`, and MESSAGE_FETCH snippets for `search-messages`,
+    where the asking session can fill many snippet slots on its own.
+    """
     if q["mode"] == "search":
         cards, _ = search_sessions(
-            conn, q["query"], fts_level, max_results=RANK_DEPTH, scope=scope, keyword_only=q.get("keyword_only", False)
+            conn,
+            q["query"],
+            fts_level,
+            max_results=RANK_DEPTH + 1,
+            scope=scope,
+            keyword_only=q.get("keyword_only", False),
         )
         return [c["session_uuid"] for c in cards]
-    snippets, _ = search_messages(conn, q["query"], max_results=RANK_DEPTH, scope=scope)
+    snippets, _ = search_messages(conn, q["query"], max_results=MESSAGE_FETCH, scope=scope)
     return list(dict.fromkeys(s["session_uuid"] for s in snippets))
 
 
 def rank_of(target: str, uuids: list[str], leave_out: str | None) -> int | None:
-    kept = [u for u in uuids if u != leave_out]
+    kept = [u for u in uuids if u != leave_out][:RANK_DEPTH]
     return kept.index(target) + 1 if target in kept else None
 
 
