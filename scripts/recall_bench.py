@@ -216,9 +216,12 @@ def to_case(ep: dict) -> dict | None:
         # A step that also opens a session prints that session's handle, so its output can't
         # show which handles the searches returned. Searches chained in one step all count:
         # the agent wrote them together, before seeing any of their results.
-        opens = any(opens_session(sub, args) for sub, args in step["calls"])
-        if searches and not opens and surfaced_at is None and target in step["handles"]:
+        opened = [HANDLE.findall(args) for sub, args in step["calls"] if opens_session(sub, args)]
+        if searches and not opened and surfaced_at is None and target in step["handles"]:
             surfaced_at = len(queries)
+        # Opened before any search returned it: later searches were written from its contents.
+        if surfaced_at is None and any(target in handles for handles in opened):
+            return None
     if surfaced_at is None:
         return None
     return {
