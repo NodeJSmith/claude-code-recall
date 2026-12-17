@@ -85,7 +85,9 @@ def _count_eligible_scoped_current_chunks(
     scope: ScopeFilter,
 ) -> int:
     joins_sql, where_sql, params = _scoped_current_chunk_filters(scope)
-    sql = f"SELECT COUNT(*) FROM chunks ch JOIN chunk_vec cv ON cv.chunk_id = ch.id {joins_sql} WHERE 1=1 {where_sql}"
+    # IN (subquery) reads chunk_vec's ids once; a JOIN probes the vec0 table per chunk,
+    # which took seconds on a 36k-chunk database.
+    sql = f"SELECT COUNT(*) FROM chunks ch {joins_sql} WHERE ch.id IN (SELECT chunk_id FROM chunk_vec) {where_sql}"
     row = cursor.execute(sql, params).fetchone()
     return row[0] if row is not None else 0
 

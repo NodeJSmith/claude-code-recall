@@ -9,6 +9,7 @@ are present.
 
 import json
 import sqlite3
+from unittest.mock import patch
 
 import pytest
 from conftest import make_vec_conn
@@ -257,3 +258,28 @@ class TestRecentChatsInvalidDateRejected:
         envelope = json.loads(capsys.readouterr().err)
         assert envelope["code"] == "invalid_date"
         assert "--after" in envelope["error"]
+
+
+class TestRecentChatsLeavesOutCurrentSession:
+    """`recent` drops the calling Claude Code session, like the searches (#287)."""
+
+    def test_excluded_session_is_dropped_before_the_limit(self, memory_db):
+        _seed_sessions(memory_db)
+        results = get_recent_sessions(memory_db, n=2, scope=ScopeFilter(exclude_session="sess-rc-3"))
+        assert [r["uuid"] for r in results] == ["sess-rc-2", "sess-rc-1"]
+
+    def test_run_leaves_out_the_session_named_by_claude_code(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-rc-3")
+        db_path = tmp_path / "test.db"
+        db_path.touch()
+        with patch("ccrecall.recent_chats.get_recent_sessions", return_value=[]) as listed:
+            recent_chats_run(db=db_path)
+        assert listed.call_args.kwargs["scope"].exclude_session == "sess-rc-3"
+
+    def test_run_with_include_current_keeps_it(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-rc-3")
+        db_path = tmp_path / "test.db"
+        db_path.touch()
+        with patch("ccrecall.recent_chats.get_recent_sessions", return_value=[]) as listed:
+            recent_chats_run(db=db_path, include_current=True)
+        assert listed.call_args.kwargs["scope"].exclude_session is None

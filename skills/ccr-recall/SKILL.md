@@ -25,11 +25,11 @@ Answer the user's question from past Claude Code sessions, and say where the ans
 
 To pick up where the previous session in this project left off, run `ccrecall tail` with no argument. If that session ended on a question, the user still has to answer it. Ask it again instead of choosing an answer yourself.
 
-Narrow with `--project`, `--path` (a cwd substring, such as a worktree name), and `--after`/`--before`. The searches take `--max-results` and `recent` takes `--limit`. Add `--json` for structured output. `ccrecall <command> --help` covers the rest. A `null` score isn't an error. It means the results gave nothing to rank against, as when there's only one.
+Narrow with `--project`, `--path` (a cwd substring, such as a worktree name), and `--after`/`--before`. The searches take `--max-results` and `recent` takes `--limit`. Add `--json` for structured output. The searches and `recent` leave out the session you're running in. `ccrecall <command> --help` covers the rest. A `null` score isn't an error. It means the results gave nothing to rank against, as when there's only one.
 
 ## Searching
 
-Query with words that set the session you want apart from the rest: names, error text, file paths, issue numbers, the technology involved. Words like "discussed", "decided", or "yesterday" appear in nearly every session and bury the match. If the first search misses, change the terms or add a filter before concluding. The current session is indexed too, so it can show up in results. Don't cite it as a past session.
+Query with words that set the session you want apart from the rest: names, error text, file paths, issue numbers, the technology involved. Words like "discussed", "decided", or "yesterday" appear in nearly every session and bury the match. If the first search misses, change the terms or add a filter before concluding.
 
 ## Answering
 

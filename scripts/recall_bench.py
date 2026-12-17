@@ -9,8 +9,8 @@ the agent's queries in order, the session it opened (the target), and when it wa
 `run` replays every case against the current database and reports hit@k and MRR for the
 target. It replays the agent's first query, its queries up to the one that first surfaced
 the target, and the raw question as a query. Every replay is limited to sessions started
-before the question was asked. Ranks leave out the session that asked unless a row says
-otherwise. Per-case ranks are saved so `--compare` can show which cases moved.
+before the question was asked, and leaves out the session that asked, as the CLI does for the
+session running it. Per-case ranks are saved so `--compare` can show which cases moved.
 
 Read the numbers as relative, for comparing two versions of search, not as absolute quality:
 - Only lookups that succeeded become cases, so lookups the agent gave up on are missing.
@@ -43,7 +43,7 @@ from ccrecall.embeddings import model_available
 from ccrecall.parsing import parse_jsonl_file
 from ccrecall.schema import detect_fts_support
 from ccrecall.search_conversations import search_messages, search_sessions
-from ccrecall.search_query import ScopeFilter
+from ccrecall.search_query import ScopeFilter, session_to_leave_out
 from ccrecall.tail_pending import tool_use_blocks, typed_instruction
 
 BENCH_DIR = RUNTIME_DIR / "bench"
@@ -267,16 +267,15 @@ def mine(
 def rank_sessions(conn, fts_level: str | None, q: dict, scope: ScopeFilter) -> list[str]:
     """Session UUIDs in result order, deduplicated, for one replayed query.
 
-    Fetches past RANK_DEPTH so that leaving out the asking session still leaves RANK_DEPTH
-    others: one extra session for `search`, and MESSAGE_FETCH snippets for `search-messages`,
-    where the asking session can fill many snippet slots on its own.
+    `search-messages` fetches MESSAGE_FETCH snippets, since one session can fill many snippet
+    slots on its own.
     """
     if q["mode"] == "search":
         cards, _ = search_sessions(
             conn,
             q["query"],
             fts_level,
-            max_results=RANK_DEPTH + 1,
+            max_results=RANK_DEPTH,
             scope=scope,
             keyword_only=q.get("keyword_only", False),
         )
@@ -285,13 +284,16 @@ def rank_sessions(conn, fts_level: str | None, q: dict, scope: ScopeFilter) -> l
     return list(dict.fromkeys(s["session_uuid"] for s in snippets))
 
 
-def rank_of(target: str, uuids: list[str], leave_out: str | None) -> int | None:
-    kept = [u for u in uuids if u != leave_out][:RANK_DEPTH]
+def rank_of(target: str, uuids: list[str]) -> int | None:
+    kept = uuids[:RANK_DEPTH]
     return kept.index(target) + 1 if target in kept else None
 
 
-def scope_for(q: dict, asked_at: str) -> ScopeFilter:
-    """The query's own filters, with --before pulled back to the moment the question was asked."""
+def scope_for(q: dict, asked_at: str, origin: str) -> ScopeFilter:
+    """The query's own filters, with --before pulled back to the moment the question was asked.
+
+    The asking session is left out unless the query named a session with --session, as the CLI does.
+    """
     before = q.get("before")
     if not before or not before_question(before, asked_at):
         before = asked_at
@@ -302,6 +304,7 @@ def scope_for(q: dict, asked_at: str) -> ScopeFilter:
         path=q.get("path"),
         before=before,
         after=after,
+        exclude_session=session_to_leave_out(origin, include_current=False, session=q.get("session")),
     )
 
 
@@ -316,14 +319,8 @@ def before_question(boundary: str, asked_at: str) -> bool:
 
 
 def replay(conn, fts_level: str | None, case: dict, q: dict) -> dict:
-    uuids = rank_sessions(conn, fts_level, q, scope_for(q, case["asked_at"]))
-    return {
-        "mode": q["mode"],
-        "query": q["query"],
-        "rank": rank_of(case["target"], uuids, leave_out=case["origin"]),
-        "rank_incl_origin": rank_of(case["target"], uuids, leave_out=None),
-        "origin_first": bool(uuids) and uuids[0] == case["origin"],
-    }
+    uuids = rank_sessions(conn, fts_level, q, scope_for(q, case["asked_at"], case["origin"]))
+    return {"mode": q["mode"], "query": q["query"], "rank": rank_of(case["target"], uuids)}
 
 
 def score_case(conn, fts_level: str | None, case: dict) -> dict:
@@ -368,18 +365,13 @@ def run(
                 print(f"  {i}/{len(loaded)}", file=sys.stderr)
 
     rows = list(per_case.values())
-    print(f"\n{len(rows)} cases. Ranks leave out the session that asked, except where noted.\n")
+    print(f"\n{len(rows)} cases.\n")
     print(summarize("agent's first query", [r["first"]["rank"] for r in rows]))
-    print(summarize("  same, asking session kept", [r["first"]["rank_incl_origin"] for r in rows]))
     print(summarize("best query until it surfaced", [r["best"]["rank"] for r in rows]))
     for mode in SEARCH_MODES:
         print(summarize(f"first query was {mode}", [r["first"]["rank"] for r in rows if r["first"]["mode"] == mode]))
     for mode in SEARCH_MODES:
         print(summarize(f"question as {mode}", [r[f"question:{mode}"]["rank"] for r in rows]))
-    replayed = [a for r in rows for a in r["attempts"]]
-    print(
-        f"\nasking session ranked #1 in {sum(a['origin_first'] for a in replayed)} of {len(replayed)} replayed queries"
-    )
 
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = Instant.now().format_iso(unit="second").replace(":", "")
