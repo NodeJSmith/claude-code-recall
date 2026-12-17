@@ -1002,6 +1002,56 @@ class TestAdaptiveChunkKnn:
         not _vec_available(),
         reason="sqlite-vec not available",
     )
+    def test_retry_window_stops_at_sqlite_vec_k_limit(self):
+        """Growth past sqlite-vec's k limit (4096) must not error and drop every vector hit (#288).
+
+        3001 ineligible chunks sit nearer the query than the one eligible chunk and 1200 more sit
+        farther, so the window must grow past 1100, and the next step (4 x 1100, clamped to the
+        4202-vector corpus) exceeds the 4096 limit. The counts are tied to SQLITE_VEC_MAX_K and
+        KNN_RETRY_MULTIPLIER by that arithmetic.
+        """
+        conn = make_vec_conn()
+        query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
+        far_vec = [-x for x in query_vec]
+        _session_id, stale_branch_id, _chunk_id = _seed_retry_candidate(
+            conn,
+            uuid="sess-stale-crowd",
+            content="stale crowd",
+            embed_vec=query_vec,
+            chunk_embedding_version=EMBEDDING_VERSION - 1,
+        )
+        for index in range(1, 4201):
+            vec = query_vec if index <= 3000 else far_vec
+            chunk_id = conn.execute(
+                "INSERT INTO chunks (branch_id, exchange_index, content_hash, embedding_version, embedding_model)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (stale_branch_id, index, f"hash-{index}", EMBEDDING_VERSION - 1, EMBEDDING_MODEL),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO chunk_vec(chunk_id, embedding) VALUES (?, ?)",
+                (chunk_id, sqlite_vec.serialize_float32(vec)),
+            )
+        conn.commit()
+        _session_id, valid_branch_id, valid_chunk_id = _seed_retry_candidate(
+            conn,
+            uuid="sess-mid-valid",
+            content="mid valid chunk",
+            embed_vec=[1.0] + [0.0] * (EMBEDDING_DIM - 1),
+        )
+        cursor = _CursorProxy(conn.cursor())
+
+        results = execute_chunk_knn(cursor, query_vec, top_k=1100)
+
+        assert [r[:2] for r in results] == [(valid_chunk_id, valid_branch_id)]
+        executed = zip(cursor.executed_sql, cursor.executed_params, strict=True)
+        knn_ks = [params[1] for sql, params in executed if "MATCH" in sql]
+        assert max(knn_ks) <= search_vector.SQLITE_VEC_MAX_K
+        conn.close()
+
+    @pytest.mark.skipif(
+        not _vec_available(),
+        reason="sqlite-vec not available",
+    )
     def test_filter_chunk_knn_rows_batches_large_candidate_sets(self, monkeypatch):
         conn = make_vec_conn()
         query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
