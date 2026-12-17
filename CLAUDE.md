@@ -82,7 +82,11 @@ uv run pytest                 # full test suite (the CI command)
 uv run pytest -q --cov        # with coverage
 uvx prek run --all-files      # lint, format, type-check, custom checks
 uv build                      # build sdist + wheel
+uv run python scripts/recall_bench.py mine   # build retrieval cases from past recall lookups
+uv run python scripts/recall_bench.py run --compare <earlier run json>   # hit@k / MRR, diffed
 ```
+
+`recall_bench` is the retrieval benchmark: run it before and after any change to search or ranking. Its cases are the user's own prompts, kept in `~/.ccrecall/bench/`, never in the repo.
 
 ## Gotchas
 

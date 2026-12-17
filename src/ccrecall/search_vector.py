@@ -12,6 +12,8 @@ from ccrecall.search_query import EMPTY_SCOPE, ScopeFilter, scope_filter_clause
 log = logging.getLogger(LOGGER_NAME)
 
 KNN_RETRY_MULTIPLIER = 4
+# sqlite-vec rejects a MATCH with k above this; the retry window never grows past it.
+SQLITE_VEC_MAX_K = 4096
 MAX_SQL_BOUND_PARAMS = 900
 FILTER_CHUNK_ID_BATCH_SIZE = 500
 
@@ -100,7 +102,8 @@ def execute_chunk_knn(
     Returns [(chunk_id, branch_id, distance)] without any per-branch rollup —
     both A's rollup and B's no-rollup path build on this single MATCH query.
     When target_results is provided, retry growth continues until that many
-    scoped/current chunks are recovered or the global vector corpus is exhausted.
+    scoped/current chunks are recovered, the global vector corpus is exhausted, or the
+    window reaches SQLITE_VEC_MAX_K; past that, scoped chunks farther out are unreachable.
     Filters to current embedding version + model at the chunk grain, so
     a partially re-embedded branch still contributes its already-current chunks.
     Returns empty list on sqlite3.Error so callers can degrade; non-DB bugs propagate.
@@ -117,7 +120,7 @@ def execute_chunk_knn(
 
     total_candidates: int | None = None
     eligible_candidates: int | None = None
-    current_k = top_k
+    current_k = min(top_k, SQLITE_VEC_MAX_K)
 
     while True:
         try:
@@ -167,9 +170,14 @@ def execute_chunk_knn(
         if reached_global_corpus_ceiling:
             return filtered_rows[:max_possible_results]
 
-        next_k = min(current_k * KNN_RETRY_MULTIPLIER, total_candidates)
+        next_k = min(current_k * KNN_RETRY_MULTIPLIER, total_candidates, SQLITE_VEC_MAX_K)
         retry_window_cannot_grow = next_k == current_k
         if retry_window_cannot_grow:
+            if current_k == SQLITE_VEC_MAX_K:
+                log.debug(
+                    "chunk KNN stopped at sqlite-vec's k limit with the scope under-filled",
+                    extra={"k": current_k, "found": len(filtered_rows), "wanted": max_possible_results},
+                )
             return filtered_rows[:max_possible_results]
         current_k = next_k
 
