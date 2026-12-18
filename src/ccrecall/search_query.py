@@ -4,16 +4,13 @@ Owns the scope filter clause shared by every search rung (FTS, LIKE, chunk-KNN)
 and the keyword branch-id lookup that ranks or recency-orders on it.
 """
 
-import os
 import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ccrecall.config import running_session_id
 from ccrecall.db import escape_like
-
-# Claude Code exports the running session's UUID to every command an agent runs.
-CURRENT_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 
 
 @dataclass(frozen=True)
@@ -63,7 +60,7 @@ def cli_scope(
     include_current: bool,
 ) -> ScopeFilter:
     """The scope for a search/search-messages/recent run, leaving out the Claude Code session running it."""
-    running = os.environ.get(CURRENT_SESSION_ENV)
+    running = running_session_id()
     return ScopeFilter(
         projects=projects,
         session_id=session,

@@ -97,14 +97,16 @@ def list_transcripts(pdir: Path) -> list[Path]:
     return files
 
 
-def resolve_target(pdir: Path, selector: str | None) -> Path | None:
+def resolve_target(pdir: Path, selector: str | None, running: str | None = None) -> Path | None:
     """Pick the transcript to show.
 
-    With a selector, match by session-id substring. Without one, assume this runs
-    inside the live session (as the ccr-resume skill does): the newest file by
-    last-event timestamp is the current session, so the prior session is the
-    second-newest. Invoked outside an active session this is off by one — pass
-    a selector there.
+    With a selector, match by session-id substring. Without one, show the newest
+    session other than the running one. *running* is that session's id, from
+    CLAUDE_CODE_SESSION_ID. When it's unknown, assume this runs inside the live
+    session (as the ccr-resume skill does) and that it is the newest file by
+    last-event timestamp, so the prior session is the second-newest. That guess
+    is wrong when another session in the project wrote more recently, and off by
+    one outside a session (#293).
     """
     sessions = list_transcripts(pdir)
     if not sessions:
@@ -114,6 +116,8 @@ def resolve_target(pdir: Path, selector: str | None) -> Path | None:
             if selector in p.stem:
                 return p
         return None
+    if running:
+        return next((p for p in sessions if p.stem != running), None)
     return sessions[1] if len(sessions) >= 2 else None
 
 
@@ -237,23 +241,24 @@ def _pick_branch_match(sessions: list[Path], branch_hint: str | None) -> Path | 
 
 
 def _resolve_across_dirs(  # pyright: ignore[reportUnusedFunction] -- called only from session_tail.run()
-    dirs: list[Path], selector: str | None, *, branch_hint: str | None = None
+    dirs: list[Path], selector: str | None, *, branch_hint: str | None = None, running: str | None = None
 ) -> Path | None:
     """Search multiple transcript dirs for a target session.
 
     The first dir is the primary (contains the current live session when no
-    selector is given), so resolve_target skips the newest file there.
-    Fallback dirs don't contain the current session, so their newest is fair
-    game — but when a *branch_hint* is provided, the fallback prefers a
-    session on the same branch over the globally newest.
+    selector is given), so resolve_target skips the running session there.
+    Fallback dirs normally don't contain it, so their newest is fair game,
+    minus the running session when *running* names it. When a *branch_hint* is
+    provided, the fallback prefers a session on the same branch over the
+    globally newest.
     """
     for i, pdir in enumerate(dirs):
         if selector:
             target = resolve_target(pdir, selector)
         elif i == 0:
-            target = resolve_target(pdir, None)
+            target = resolve_target(pdir, None, running)
         else:
-            sessions = list_transcripts(pdir)
+            sessions = [p for p in list_transcripts(pdir) if p.stem != running]
             target = _pick_branch_match(sessions, branch_hint)
         if target is not None:
             return target
