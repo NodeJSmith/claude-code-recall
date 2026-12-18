@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.28.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.0...v0.28.1) (2026-12-18)
+
+### You Can Now Delete
+
+- **Filters that drop the current session from search results.** If your own instructions or scripts tell Claude to ignore the session it's running in when it reads `ccrecall search`, `search-messages` or `recent` output, or strip that session from `--json` results, they're no longer needed. Those commands now leave it out themselves. (#292)
+- **Explicit session ids passed to `ccrecall tail` to dodge a wrong pick.** With no argument, `tail` now finds the previous session correctly even when other sessions in the same project are newer. (#294)
+
+### Search
+
+- **Search no longer returns the session you're searching from.** When run inside Claude Code, `search`, `search-messages` and `recent` leave out the session running them, which Claude Code names in `CLAUDE_CODE_SESSION_ID`. That session has just discussed the topic you're searching for, so it used to rank first and use up one of the `--max-results` slots. You still get N past sessions. Pass `--include-current` to keep it, or `--session <id>` to read it. Run from a terminal, nothing changes. (#292)
+- **The best keyword match no longer gets buried.** Search merges its keyword and meaning-based rankings, and a session that ranked moderately on both used to outscore the best keyword match. Keyword ranking now counts three times as much, and the top keyword match always takes one of the slots shown. On a benchmark of 195 real past lookups, the right session comes first more often: 48% of the time instead of 45%. This applies only with FTS5, where keyword matches are ranked by relevance; the FTS4 and LIKE fallbacks order them by date, so they keep equal weighting. (#291)
+- **Filtered searches keep their meaning-based results.** A search narrowed with `--project`, `--path`, `--before`/`--after` or `--session` could silently lose its meaning-based half when few vector matches passed the filter: `search` fell back to keyword-only results and `search-messages` returned nothing. It now widens its search up to sqlite-vec's limit of 4,096 nearest matches and uses what it finds. (#289)
+- **Filtered searches are faster.** Counting the matches available to a filtered search took about 2 seconds on a large database, and now takes about 0.15 s. (#292)
+
+### Resuming Sessions
+
+- **`ccrecall tail` picks the right previous session when several share a project.** With no argument, `tail` used to treat the newest transcript as the running session and show the one before it, which is wrong when another session in the same project wrote more recently. It now identifies the running session by its id and shows the newest other one, and `tail --list` marks the right session `<- current`. `/ccr-resume` relies on both. Outside Claude Code it still guesses, and `--list` says so. (#294)
+
+### Dependencies
+
+- `claude-agent-sdk` is now pinned to 0.2.193 and `pydantic` to 2.14.4. (#266, #272, #279)
+
 ## [0.28.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.27.1...v0.28.0) (2026-11-15)
 
 
