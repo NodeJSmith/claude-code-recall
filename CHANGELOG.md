@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.28.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.0...v0.28.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** bump filelock to 4.6.1 for its CVEs ([#286](https://github.com/NodeJSmith/claude-code-recall/issues/286)) ([3d86603](https://github.com/NodeJSmith/claude-code-recall/commit/3d8660362554fbf4940a7cd5faad39cffc4cab3b))
+* **deps:** update dependency claude-agent-sdk to v0.2.183 ([#266](https://github.com/NodeJSmith/claude-code-recall/issues/266)) ([29b51e4](https://github.com/NodeJSmith/claude-code-recall/commit/29b51e490df78b4e1e7846b6e0ae53f9ce601b0a))
+* **deps:** update dependency claude-agent-sdk to v0.2.184 ([#268](https://github.com/NodeJSmith/claude-code-recall/issues/268)) ([2481f58](https://github.com/NodeJSmith/claude-code-recall/commit/2481f586ad0fe837acde25731b4d967a796c0adf))
+* **deps:** update dependency claude-agent-sdk to v0.2.185 ([#269](https://github.com/NodeJSmith/claude-code-recall/issues/269)) ([d56cb8e](https://github.com/NodeJSmith/claude-code-recall/commit/d56cb8ef147234721d70a9ed3c1fe3bcfe0ede37))
+* **deps:** update dependency claude-agent-sdk to v0.2.186 ([#271](https://github.com/NodeJSmith/claude-code-recall/issues/271)) ([b6ef0d1](https://github.com/NodeJSmith/claude-code-recall/commit/b6ef0d1f1b2b4706c11ecddc965459cb5c5e9b3c))
+* **deps:** update dependency claude-agent-sdk to v0.2.187 ([#273](https://github.com/NodeJSmith/claude-code-recall/issues/273)) ([66b5c7d](https://github.com/NodeJSmith/claude-code-recall/commit/66b5c7dbb61c2f8bb3f7dd9d87bed17aaf1c5d9c))
+* **deps:** update dependency claude-agent-sdk to v0.2.188 ([#275](https://github.com/NodeJSmith/claude-code-recall/issues/275)) ([41cb69d](https://github.com/NodeJSmith/claude-code-recall/commit/41cb69d8f70c8d16a0b502c2aef60412403a1ade))
+* **deps:** update dependency claude-agent-sdk to v0.2.189 ([#276](https://github.com/NodeJSmith/claude-code-recall/issues/276)) ([ae3848f](https://github.com/NodeJSmith/claude-code-recall/commit/ae3848f36da937e0ef0a4e781bb03f541d7cbd55))
+* **deps:** update dependency claude-agent-sdk to v0.2.190 ([#279](https://github.com/NodeJSmith/claude-code-recall/issues/279)) ([abb7199](https://github.com/NodeJSmith/claude-code-recall/commit/abb719962993f6777572e16ff7785f50f9b97e86))
+* **deps:** update dependency pydantic to v2.14.4 ([#272](https://github.com/NodeJSmith/claude-code-recall/issues/272)) ([b3f5755](https://github.com/NodeJSmith/claude-code-recall/commit/b3f5755aa624215e6453fdac42e2ed14efe57f90))
+* drop win32 branch and filter hydrate_cards to active branches ([#277](https://github.com/NodeJSmith/claude-code-recall/issues/277)) ([6521f38](https://github.com/NodeJSmith/claude-code-recall/commit/6521f380352efbcf6995fd7c6d4835ffe910b78f))
+* keep the top keyword match near the top of search results ([#291](https://github.com/NodeJSmith/claude-code-recall/issues/291)) ([04d8267](https://github.com/NodeJSmith/claude-code-recall/commit/04d826749e1918d0e128571cf09a1efcef3a0c07))
+* keep vector results for filtered searches that need a wide KNN window ([#289](https://github.com/NodeJSmith/claude-code-recall/issues/289)) ([0580c71](https://github.com/NodeJSmith/claude-code-recall/commit/0580c7195116998c9ed4a46a5579eb41852d3592))
+* leave the running session out of search and recent results ([#292](https://github.com/NodeJSmith/claude-code-recall/issues/292)) ([89164f7](https://github.com/NodeJSmith/claude-code-recall/commit/89164f73849d142c5d0bb35fcc616ac208824eef))
+* show the right prior session in ccrecall tail when several sessions share a project ([#294](https://github.com/NodeJSmith/claude-code-recall/issues/294)) ([abab62f](https://github.com/NodeJSmith/claude-code-recall/commit/abab62fc848ffc653698c996964b796afd294edc))
+
 ## [0.28.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.27.1...v0.28.0) (2026-11-15)
 
 
