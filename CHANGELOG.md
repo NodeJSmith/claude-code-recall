@@ -2,24 +2,25 @@
 
 ## [0.28.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.0...v0.28.1) (2026-12-18)
 
+### You Can Now Delete
 
-### Bug Fixes
+- **Filters that drop the current session from search results.** If your own instructions or scripts tell Claude to ignore the session it's running in when it reads `ccrecall search`, `search-messages` or `recent` output, or strip that session from `--json` results, they're no longer needed. Those commands now leave it out themselves. (#292)
+- **Explicit session ids passed to `ccrecall tail` to dodge a wrong pick.** With no argument, `tail` now finds the previous session correctly even when other sessions in the same project are newer. (#294)
 
-* **deps:** bump filelock to 4.6.1 for its CVEs ([#286](https://github.com/NodeJSmith/claude-code-recall/issues/286)) ([3d86603](https://github.com/NodeJSmith/claude-code-recall/commit/3d8660362554fbf4940a7cd5faad39cffc4cab3b))
-* **deps:** update dependency claude-agent-sdk to v0.2.183 ([#266](https://github.com/NodeJSmith/claude-code-recall/issues/266)) ([29b51e4](https://github.com/NodeJSmith/claude-code-recall/commit/29b51e490df78b4e1e7846b6e0ae53f9ce601b0a))
-* **deps:** update dependency claude-agent-sdk to v0.2.184 ([#268](https://github.com/NodeJSmith/claude-code-recall/issues/268)) ([2481f58](https://github.com/NodeJSmith/claude-code-recall/commit/2481f586ad0fe837acde25731b4d967a796c0adf))
-* **deps:** update dependency claude-agent-sdk to v0.2.185 ([#269](https://github.com/NodeJSmith/claude-code-recall/issues/269)) ([d56cb8e](https://github.com/NodeJSmith/claude-code-recall/commit/d56cb8ef147234721d70a9ed3c1fe3bcfe0ede37))
-* **deps:** update dependency claude-agent-sdk to v0.2.186 ([#271](https://github.com/NodeJSmith/claude-code-recall/issues/271)) ([b6ef0d1](https://github.com/NodeJSmith/claude-code-recall/commit/b6ef0d1f1b2b4706c11ecddc965459cb5c5e9b3c))
-* **deps:** update dependency claude-agent-sdk to v0.2.187 ([#273](https://github.com/NodeJSmith/claude-code-recall/issues/273)) ([66b5c7d](https://github.com/NodeJSmith/claude-code-recall/commit/66b5c7dbb61c2f8bb3f7dd9d87bed17aaf1c5d9c))
-* **deps:** update dependency claude-agent-sdk to v0.2.188 ([#275](https://github.com/NodeJSmith/claude-code-recall/issues/275)) ([41cb69d](https://github.com/NodeJSmith/claude-code-recall/commit/41cb69d8f70c8d16a0b502c2aef60412403a1ade))
-* **deps:** update dependency claude-agent-sdk to v0.2.189 ([#276](https://github.com/NodeJSmith/claude-code-recall/issues/276)) ([ae3848f](https://github.com/NodeJSmith/claude-code-recall/commit/ae3848f36da937e0ef0a4e781bb03f541d7cbd55))
-* **deps:** update dependency claude-agent-sdk to v0.2.190 ([#279](https://github.com/NodeJSmith/claude-code-recall/issues/279)) ([abb7199](https://github.com/NodeJSmith/claude-code-recall/commit/abb719962993f6777572e16ff7785f50f9b97e86))
-* **deps:** update dependency pydantic to v2.14.4 ([#272](https://github.com/NodeJSmith/claude-code-recall/issues/272)) ([b3f5755](https://github.com/NodeJSmith/claude-code-recall/commit/b3f5755aa624215e6453fdac42e2ed14efe57f90))
-* drop win32 branch and filter hydrate_cards to active branches ([#277](https://github.com/NodeJSmith/claude-code-recall/issues/277)) ([6521f38](https://github.com/NodeJSmith/claude-code-recall/commit/6521f380352efbcf6995fd7c6d4835ffe910b78f))
-* keep the top keyword match near the top of search results ([#291](https://github.com/NodeJSmith/claude-code-recall/issues/291)) ([04d8267](https://github.com/NodeJSmith/claude-code-recall/commit/04d826749e1918d0e128571cf09a1efcef3a0c07))
-* keep vector results for filtered searches that need a wide KNN window ([#289](https://github.com/NodeJSmith/claude-code-recall/issues/289)) ([0580c71](https://github.com/NodeJSmith/claude-code-recall/commit/0580c7195116998c9ed4a46a5579eb41852d3592))
-* leave the running session out of search and recent results ([#292](https://github.com/NodeJSmith/claude-code-recall/issues/292)) ([89164f7](https://github.com/NodeJSmith/claude-code-recall/commit/89164f73849d142c5d0bb35fcc616ac208824eef))
-* show the right prior session in ccrecall tail when several sessions share a project ([#294](https://github.com/NodeJSmith/claude-code-recall/issues/294)) ([abab62f](https://github.com/NodeJSmith/claude-code-recall/commit/abab62fc848ffc653698c996964b796afd294edc))
+### Search
+
+- **Search no longer returns the session you're searching from.** When run inside Claude Code, `search`, `search-messages` and `recent` leave out the session running them, which Claude Code names in `CLAUDE_CODE_SESSION_ID`. That session has just discussed the topic you're searching for, so it used to rank first and use up one of the `--max-results` slots. You still get N past sessions. Pass `--include-current` to keep it, or `--session <id>` to read it. Run from a terminal, nothing changes. (#292)
+- **The best keyword match no longer gets buried.** Search merges its keyword and meaning-based rankings, and a session that ranked moderately on both used to outscore the best keyword match. Keyword ranking now counts three times as much, and the top keyword match always takes one of the slots shown. On a benchmark of 195 real past lookups, the right session comes first more often: 48% of the time instead of 45%. This applies only with FTS5, where keyword matches are ranked by relevance; the FTS4 and LIKE fallbacks order them by date, so they keep equal weighting. (#291)
+- **Filtered searches keep their meaning-based results.** A search narrowed with `--project`, `--path`, `--before`/`--after` or `--session` could silently lose its meaning-based half when few vector matches passed the filter: `search` fell back to keyword-only results and `search-messages` returned nothing. It now widens its search up to sqlite-vec's limit of 4,096 nearest matches and uses what it finds. (#289)
+- **Filtered searches are faster.** Counting the matches available to a filtered search took about 2 seconds on a large database, and now takes about 0.15 s. (#292)
+
+### Resuming Sessions
+
+- **`ccrecall tail` picks the right previous session when several share a project.** With no argument, `tail` used to treat the newest transcript as the running session and show the one before it, which is wrong when another session in the same project wrote more recently. It now identifies the running session by its id and shows the newest other one, and `tail --list` marks the right session `<- current`. `/ccr-resume` relies on both. Outside Claude Code it still guesses, and `--list` says so. (#294)
+
+### Dependencies
+
+- `claude-agent-sdk` is now pinned to 0.2.193 and `pydantic` to 2.14.4. (#266, #272, #279)
 
 ## [0.28.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.27.1...v0.28.0) (2026-11-15)
 
