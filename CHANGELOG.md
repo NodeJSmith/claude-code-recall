@@ -2,17 +2,21 @@
 
 ## [0.29.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.1...v0.29.0) (2026-12-19)
 
+### You Can Now Delete
 
-### Features
+- **Checks that treat an empty `search-messages` result as a possible failed search.** If your instructions or scripts read an empty result or `ranked: false` as "maybe the search didn't run", you can drop that hedge. A search that couldn't run now exits 1 with an error, and one that ran with only half its ranking says why in `caveat`. (#300)
 
-* search-messages matches exact terms and reports failed searches ([#300](https://github.com/NodeJSmith/claude-code-recall/issues/300)) ([e1766ef](https://github.com/NodeJSmith/claude-code-recall/commit/e1766efaae1296ef325736f71cfb9fe4f17bad74))
+### Search
 
+- **`search-messages` now finds exact terms.** It used to rank exchanges by meaning alone, which is weak at the identifiers, error strings, file paths and issue numbers people search their history for. It now combines a keyword index with the meaning-based ranking, the same way `search` does. On a benchmark of real past lookups, the right exchange is in the top five 51% of the time instead of 38%. The keyword index covers the same exchanges as the meaning-based half: those that have been embedded. (#300)
+- **The keyword index is built in the background after you upgrade.** The first background import builds it, which takes a few seconds on a large history (about 8.5 s for 36,000 exchanges). Until then `search-messages` works as before, using meaning-based ranking only, and its result carries a caveat saying so. If the build fails, `ccrecall doctor` and the session-start alert report a partial import. (#300)
+- **Searches say when they couldn't fully run.** When the keyword or meaning-based half of a search can't run, the result says why in `caveat` (`no_model`, `no_vector_table`, `embed_failed`, `knn_error`, `no_keyword_index`). `search` already had this field; `search-messages --json` now has it too. A broken vector search now falls back to keyword results with a `knn_error` caveat instead of returning nothing. (#300)
+- **`search-messages` exits 1 when it can't search at all.** It used to print an empty result and exit 0, which read as "no matches". It now prints a `search_unavailable` error on stderr. Likewise, `search` exits 1 on a database error while building fused results instead of quietly showing keyword-only results. (#300)
+- **Rewound exchanges leave search sooner.** Exchanges removed by a rewind now drop out of search results on the next sync, even when embedding is deferred or fails. (#300)
 
-### Bug Fixes
+### Dependencies
 
-* **deps:** update dependency claude-agent-sdk to v0.2.194 ([#295](https://github.com/NodeJSmith/claude-code-recall/issues/295)) ([e701367](https://github.com/NodeJSmith/claude-code-recall/commit/e7013674e15eb30016f7ee20b82d01c7c745e8a9))
-* **deps:** update dependency claude-agent-sdk to v0.2.195 ([#298](https://github.com/NodeJSmith/claude-code-recall/issues/298)) ([511b3f1](https://github.com/NodeJSmith/claude-code-recall/commit/511b3f14bd04b5c25f030ace908e329ca7beae12))
-* **deps:** update dependency fastembed to v0.10.0 ([#296](https://github.com/NodeJSmith/claude-code-recall/issues/296)) ([e3f0aab](https://github.com/NodeJSmith/claude-code-recall/commit/e3f0aab69a85e59496e48f5604fe2d5cf3a65ca1))
+- `claude-agent-sdk` is now pinned to 0.2.195, and `fastembed` to 0.10.0. (#295, #296, #298)
 
 ## [0.28.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.0...v0.28.1) (2026-12-18)
 
