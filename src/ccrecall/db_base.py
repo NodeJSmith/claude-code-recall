@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ccrecall.config import ensure_parent_dir, get_db_path
 from ccrecall.models import BUSY_TIMEOUT_MS, LOGGER_NAME
-from ccrecall.schema import SCHEMA_CORE, SCHEMA_FTS4, SCHEMA_FTS5, detect_fts_support
+from ccrecall.schema import CHUNKS_FTS5_STATEMENTS, SCHEMA_CORE, SCHEMA_FTS4, SCHEMA_FTS5, detect_fts_support
 
 log = logging.getLogger(LOGGER_NAME)
 
@@ -336,6 +336,50 @@ def _migrate_to_v10(conn: sqlite3.Connection) -> None:
         except sqlite3.OperationalError as exc:  # noqa: PERF203
             if "duplicate column name" not in str(exc):
                 raise
+
+
+def chunks_fts_exists(conn: sqlite3.Connection) -> bool:
+    """Whether the exchange keyword index (chunks_fts) has been built in this database."""
+    return (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'").fetchone() is not None
+    )
+
+
+def chunks_fts_missing(conn: sqlite3.Connection) -> bool:
+    """Whether this SQLite has fts5 but the database has no exchange keyword index yet."""
+    return detect_fts_support(conn) == "fts5" and not chunks_fts_exists(conn)
+
+
+def ensure_chunks_fts(conn: sqlite3.Connection) -> bool:
+    """Build the exchange keyword index (chunks_fts) from existing chunks if it's missing.
+
+    Returns True when it built the index. Filling it takes seconds on a large history
+    and holds the write lock throughout, longer than other connections' busy_timeout,
+    so only the background import calls this, never a hook or open_connection.
+
+    The create and the fill share one write transaction. The index is external-content,
+    and its delete trigger corrupts it when it fires for a chunk the index doesn't hold;
+    in one transaction no chunk can be deleted between the trigger going in and the
+    index holding every chunk. The caller must have no transaction open.
+    """
+    if not chunks_fts_missing(conn):
+        return False
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if chunks_fts_exists(conn):  # another process built it while this one waited for the lock
+            conn.execute("COMMIT")
+            return False
+        for statement in CHUNKS_FTS5_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+        conn.execute("COMMIT")
+    except Exception:
+        # SQLite already rolled back after some errors (SQLITE_FULL, SQLITE_IOERR);
+        # a ROLLBACK then would raise and hide the real cause.
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    return True
 
 
 def _warn_if_schema_ahead(current: int) -> None:

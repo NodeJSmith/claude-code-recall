@@ -97,63 +97,46 @@ def execute_chunk_knn(
     query_vec: list[float],
     top_k: int,
     scope: ScopeFilter = EMPTY_SCOPE,
-    target_results: int | None = None,
 ) -> list[tuple[int, int, float]]:
     """Shared chunk-KNN core: adaptively retry vec MATCH until filtered results fill the target.
 
     Returns [(chunk_id, branch_id, distance)] without any per-branch rollup —
     both A's rollup and B's no-rollup path build on this single MATCH query.
-    When target_results is provided, retry growth continues until that many
-    scoped/current chunks are recovered, the global vector corpus is exhausted, or the
-    window reaches SQLITE_VEC_MAX_K; past that, scoped chunks farther out are unreachable.
+    Retry growth continues until top_k scoped/current chunks are recovered, the global
+    vector corpus is exhausted, or the window reaches SQLITE_VEC_MAX_K; past that,
+    scoped chunks farther out are unreachable.
     Filters to current embedding version + model at the chunk grain, so
     a partially re-embedded branch still contributes its already-current chunks.
-    Returns empty list on sqlite3.Error so callers can degrade; non-DB bugs propagate.
+    A sqlite3.Error propagates: the callers degrade to keyword-only results and say
+    so, which an empty list would hide behind "no matches".
     """
-    requested_results = target_results if target_results is not None else top_k
-    if top_k <= 0 or requested_results <= 0:
+    if top_k <= 0:
         return []
 
-    try:
-        serialized = sqlite_vec.serialize_float32(query_vec)
-    except sqlite3.Error:
-        log.exception("vec serialize failed")
-        return []
+    serialized = sqlite_vec.serialize_float32(query_vec)
 
     total_candidates: int | None = None
     eligible_candidates: int | None = None
     current_k = min(top_k, SQLITE_VEC_MAX_K)
 
     while True:
-        try:
-            knn_rows = _run_chunk_knn(cursor, serialized, current_k)
-        except sqlite3.Error:
-            log.exception("chunk KNN query failed")
-            return []
+        knn_rows = _run_chunk_knn(cursor, serialized, current_k)
 
         if not knn_rows:
             return []
 
-        try:
-            filtered_rows = _filter_chunk_knn_rows(cursor, knn_rows, scope)
-        except sqlite3.Error:
-            log.exception("chunk KNN filter failed")
-            return []
+        filtered_rows = _filter_chunk_knn_rows(cursor, knn_rows, scope)
 
-        if len(filtered_rows) >= requested_results:
-            return filtered_rows[:requested_results]
+        if len(filtered_rows) >= top_k:
+            return filtered_rows[:top_k]
 
         if eligible_candidates is None:
-            try:
-                eligible_candidates = _count_eligible_scoped_current_chunks(cursor, scope)
-            except sqlite3.Error:
-                log.exception("eligible chunk count query failed")
-                return []
+            eligible_candidates = _count_eligible_scoped_current_chunks(cursor, scope)
 
         if eligible_candidates == 0:
             return []
 
-        max_possible_results = min(requested_results, eligible_candidates)
+        max_possible_results = min(top_k, eligible_candidates)
         if len(filtered_rows) >= max_possible_results:
             return filtered_rows[:max_possible_results]
 
@@ -162,11 +145,7 @@ def execute_chunk_knn(
             return filtered_rows[:max_possible_results]
 
         if total_candidates is None:
-            try:
-                total_candidates = _count_total_vec_candidates(cursor)
-            except sqlite3.Error:
-                log.exception("total vec candidate count query failed")
-                return []
+            total_candidates = _count_total_vec_candidates(cursor)
 
         reached_global_corpus_ceiling = total_candidates == 0 or current_k >= total_candidates
         if reached_global_corpus_ceiling:
@@ -193,8 +172,8 @@ def get_vec_chunk_ids(
     """Return ordered (branch_id, distance, chunk_id) from chunk-vec KNN (Entrypoint A).
 
     Applies best-chunk-per-branch max rollup on top of execute_chunk_knn, keeping
-    the first (closest) chunk per branch in KNN order. Returns empty list on DB
-    error so the caller degrades to keyword search; non-DB bugs propagate.
+    the first (closest) chunk per branch in KNN order. A sqlite3.Error propagates
+    to the caller, which degrades to keyword search.
     """
     raw = execute_chunk_knn(cursor, query_vec, top_k, scope=scope)
     if not raw:
@@ -213,20 +192,19 @@ def get_vec_chunk_ids(
 
 def hydrate_snippets(
     cursor: sqlite3.Cursor,
-    chunk_hits: list[tuple[int, int, float]],
+    chunk_hits: list[tuple[int, float]],
 ) -> list[dict]:
     """Hydrate Track B snippet dicts from chunk rows + branch/session/project join.
 
-    chunk_hits is [(chunk_id, branch_id, distance)] in score order (closest first).
-    Returns one snippet dict per hit preserving order.
-    score_raw = 1.0 - distance (L2-normalized vectors, lower distance = better → higher score_raw = better).
-    match_terms=[] and matched_role=None because the whole exchange is the vector match unit
-    (no discrete term hits on the KNN path; the deferred keyword B path populates these fields).
+    chunk_hits is [(chunk_id, score_raw)] in result order (best first); score_raw is
+    whatever ranked the hit (RRF, BM25 or 1 - distance) and is carried through as-is.
+    Returns one snippet dict per hit preserving order. match_terms=[] and
+    matched_role=None because the whole exchange is the match unit.
     """
     if not chunk_hits:
         return []
 
-    chunk_ids = [cid for cid, _bid, _dist in chunk_hits]
+    chunk_ids = [cid for cid, _score in chunk_hits]
 
     placeholders = ",".join("?" * len(chunk_ids))
     rows = cursor.execute(
@@ -246,7 +224,7 @@ def hydrate_snippets(
     row_map: dict[int, tuple] = {row[0]: row for row in rows}
 
     snippets: list[dict] = []
-    for cid, _bid, dist in chunk_hits:
+    for cid, score_raw in chunk_hits:
         row = row_map.get(cid)
         if row is None:
             continue
@@ -276,7 +254,7 @@ def hydrate_snippets(
                 "assistant": assistant_text,
                 "match_terms": [],
                 "matched_role": None,
-                "score_raw": 1.0 - dist,
+                "score_raw": score_raw,
             }
         )
 

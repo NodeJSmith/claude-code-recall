@@ -11,11 +11,13 @@ from conftest import locked_error, make_jsonl_entry, seed_stale_tail_session, wr
 from ccrecall import job_lock, run_history
 from ccrecall.config import JOB_KEY_IMPORT
 from ccrecall.db import get_connection
+from ccrecall.db_base import chunks_fts_exists
 from ccrecall.hooks import import_conversations, import_repair
 from ccrecall.hooks.import_conversations import ProjectFailed, import_project_contained, run
 from ccrecall.hooks.import_repair import repair_sessions
 from ccrecall.import_log_ops import import_log_source_index
 from ccrecall.ingestion_status import find_repairable_sessions
+from ccrecall.schema import detect_fts_support
 
 PROJECT_KEY = "-Users-sam-project"
 
@@ -211,6 +213,19 @@ class TestRun:
         monkeypatch.setattr(import_conversations, "get_connection", fake_connection)
         monkeypatch.setattr(import_conversations, "lower_scheduling_priority", lambda _level: None)
 
+    def test_import_builds_a_missing_exchange_keyword_index(self, memory_db, tmp_path, projects_dir):
+        """The background import is where chunks_fts gets built, since filling it is too slow for a hook."""
+        if detect_fts_support(memory_db) != "fts5":
+            pytest.skip("FTS5 not available")
+        for name in ("chunks_fts_ai", "chunks_fts_ad", "chunks_fts_au"):
+            memory_db.execute(f"DROP TRIGGER {name}")
+        memory_db.execute("DROP TABLE chunks_fts")
+        memory_db.commit()
+
+        run(db=tmp_path / "memory.db", projects_dir=projects_dir)
+
+        assert chunks_fts_exists(memory_db)
+
     def test_plain_import_skips_while_another_import_runs(
         self, memory_db, tmp_path, projects_dir, capsys, hold_job_lock
     ):
@@ -336,6 +351,28 @@ class TestRunRecording:
         run(db=tmp_path / "memory.db", projects_dir=projects_dir)
 
         assert run_history.read_runs(tmp_path / "memory.db") == {}
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            (sqlite3.OperationalError("disk I/O error"), "error"),
+            (locked_error(), "database_busy"),
+        ],
+    )
+    def test_failed_keyword_index_build_records_a_partial_import(
+        self, tmp_path, projects_dir, monkeypatch, error, reason
+    ):
+        """A build that keeps failing must show up in doctor, not leave search vector-only in silence."""
+
+        def _fail(_conn):
+            raise error
+
+        monkeypatch.setattr(import_conversations, "ensure_chunks_fts", _fail)
+        with pytest.raises(SystemExit):
+            run(db=tmp_path / "memory.db", projects_dir=projects_dir)
+
+        last = self.last(tmp_path, "import")
+        assert (last["outcome"], last["reason"]) == ("partial", reason)
 
     def test_only_lock_failures_record_partial_database_busy(self, tmp_path, projects_dir, monkeypatch):
         real_import = import_conversations.import_session

@@ -1,7 +1,8 @@
 """Keyword (FTS5/FTS4/LIKE) query building for conversation search.
 
-Owns the scope filter clause shared by every search rung (FTS, LIKE, chunk-KNN)
-and the keyword branch-id lookup that ranks or recency-orders on it.
+Owns the scope filter clause shared by every search rung (FTS, LIKE, chunk-KNN),
+the keyword branch-id lookup that ranks or recency-orders on it, and the BM25
+chunk-id lookup over chunks_fts that search-messages fuses with vector search.
 """
 
 import re
@@ -94,6 +95,17 @@ def sanitize_fts_term(term: str) -> str:
     return re.sub(r"\s+", " ", sanitized).strip()
 
 
+def fts_match_expression(query: str) -> str | None:
+    """The FTS MATCH expression for a query: each sanitized term quoted, OR-joined.
+
+    None when sanitizing leaves no terms (a query of only FTS operators).
+    """
+    terms = [term for term in (sanitize_fts_term(t) for t in query.split()) if term]
+    if not terms:
+        return None
+    return " OR ".join(f'"{term}"' for term in terms)
+
+
 def scope_filter_clause(scope: ScopeFilter) -> tuple[str, list]:
     """Return (sql_fragment, params) for the project/session/path/date WHERE filters.
 
@@ -156,11 +168,9 @@ def get_fts_branch_ids(
     params: list = []
 
     if fts_level in ("fts5", "fts4"):
-        sanitized_terms = [sanitize_fts_term(term) for term in terms]
-        sanitized_terms = [t for t in sanitized_terms if t]
-        if not sanitized_terms:
+        fts_query = fts_match_expression(query)
+        if fts_query is None:
             return []
-        fts_query = " OR ".join(f'"{term}"' for term in sanitized_terms)
 
         # fts5 carries a bm25 relevance score; fts4 has none (recency-ordered).
         score_col = ", bm25(branches_fts)" if fts_level == "fts5" else ", NULL"
@@ -208,3 +218,37 @@ def get_fts_branch_ids(
     cursor.execute(sql, params)
     # bm25 is more-negative = better; negate so higher = better. NULL stays None.
     return [(row[0], -row[1] if row[1] is not None else None) for row in cursor.fetchall()]
+
+
+def get_fts_chunk_ids(
+    cursor: sqlite3.Cursor,
+    query: str,
+    top_k: int,
+    scope: ScopeFilter = EMPTY_SCOPE,
+) -> list[tuple[int, float]]:
+    """Return (chunk_id, score_raw) pairs from chunks_fts, best BM25 match first.
+
+    score_raw is the negated bm25 (higher = better). Only chunks of active branches
+    within scope count. The caller checks that the index exists (fts5 only).
+    """
+    fts_query = fts_match_expression(query)
+    if fts_query is None:
+        return []
+    scope_sql, scope_params = scope_filter_clause(scope)
+    rows = cursor.execute(
+        f"""
+        SELECT ch.id, bm25(chunks_fts)
+        FROM chunks_fts
+        JOIN chunks ch ON chunks_fts.rowid = ch.id
+        JOIN branches b ON ch.branch_id = b.id
+        JOIN sessions s ON b.session_id = s.id
+        JOIN projects p ON s.project_id = p.id
+        WHERE b.is_active = 1
+          AND chunks_fts MATCH ?
+          {scope_sql}
+        ORDER BY bm25(chunks_fts)
+        LIMIT ?
+        """,
+        [fts_query, *scope_params, top_k],
+    ).fetchall()
+    return [(chunk_id, -bm25) for chunk_id, bm25 in rows]

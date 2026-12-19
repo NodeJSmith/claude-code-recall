@@ -22,6 +22,7 @@ from ccrecall.config import (
     setup_logging,
 )
 from ccrecall.db import CONTENT_ERROR_VERSION, get_connection
+from ccrecall.db_base import chunks_fts_missing
 from ccrecall.hooks.subprocess_utils import detached_popen_kwargs
 from ccrecall.models import LOGGER_NAME
 from ccrecall.summarizer import SUMMARY_VERSION
@@ -43,16 +44,17 @@ def _spawn_background(argv: list[str], job_key: str, logger: logging.Logger, sco
 
 
 def _needs_reimport(settings: dict | None, logger: logging.Logger) -> bool:
-    """Check if any import_log entries have NULL file_hash.
+    """Check whether the background import has work: a NULL file_hash or no exchange keyword index.
 
     NULL file_hash is written by the normal sync path when file_hash is unavailable.
+    The keyword index is built by the import, which is too slow for this hook.
     """
     try:
         with get_connection(settings) as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM import_log WHERE file_hash IS NULL")
             count = cursor.fetchone()[0]
-        return count > 0
+            return count > 0 or chunks_fts_missing(conn)
     except (sqlite3.Error, OSError):
         logger.exception("DB check failed, assuming no reimport needed")
         return False

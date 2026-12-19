@@ -24,7 +24,7 @@ from ccrecall.config import (
 )
 from ccrecall.config import JOB_KEY_IMPORT as JOB_KEY
 from ccrecall.db import DEFAULT_PROJECTS_DIR, get_connection
-from ccrecall.db_base import is_database_locked
+from ccrecall.db_base import ensure_chunks_fts, is_database_locked
 from ccrecall.db_vec import TRIGGER_CHUNKS_VEC_AD, vec_available
 from ccrecall.file_hashing import transcript_file_hash
 from ccrecall.formatting import extract_project_name, normalize_project_key
@@ -562,8 +562,9 @@ def _run(
 ) -> int:
     """Run the import under the import job lock and return ``total_failures``.
 
-    ``total_failures`` counts failed or rejected projects plus failed gap repairs. Only one
-    import runs at a time: when another holds the lock, this one skips (0).
+    ``total_failures`` counts failed or rejected projects, failed gap repairs, and a failed
+    exchange keyword index build. Only one import runs at a time: when another holds the
+    lock, this one skips (0).
     """
     settings = load_settings()
     logger = setup_logging(settings, process_name="import", verbose=verbose)
@@ -578,6 +579,26 @@ def _run(
         return import_locked(
             settings, logger, db=db, projects_dir=projects_dir, project=project, repair_gaps=repair_gaps
         )
+
+
+def build_chunks_fts(conn: sqlite3.Connection, logger: logging.Logger) -> tuple[int, int]:
+    """Build the exchange keyword index if it's missing; returns (failures, lock_failures).
+
+    search-messages runs vector-only until the index exists, so a failed build doesn't
+    abort the import. It counts as a failure, though: the run records a partial import,
+    which doctor and the SessionStart alert report, and the next import retries.
+    """
+    try:
+        built = ensure_chunks_fts(conn)
+    except sqlite3.Error as exc:
+        if isinstance(exc, sqlite3.OperationalError) and is_database_locked(exc):
+            logger.warning("exchange keyword index build skipped: database busy; the next import retries")
+            return 1, 1
+        logger.exception("building the exchange keyword index failed")
+        return 1, 0
+    if built:
+        logger.info("built the exchange keyword index (chunks_fts)")
+    return 0, 0
 
 
 def import_locked(
@@ -607,6 +628,7 @@ def import_locked(
         project_failures = 0
         lock_failures = 0
         repair_failures = 0
+        index_failures = 0
         finished = False
         project_rejected = False  # --project named a missing or unsafe directory
 
@@ -618,6 +640,8 @@ def import_locked(
             with get_connection(settings, load_vec=True) as conn:
                 t_conn = time.monotonic()
                 logger.debug("connection opened in %.2fs", t_conn - t_start)
+                index_failures, index_lock_failures = build_chunks_fts(conn, logger)
+                lock_failures += index_lock_failures
 
                 libc = try_load_libc()
                 t_gc_total = 0.0
@@ -703,6 +727,8 @@ def import_locked(
             )
             if project_failures:
                 totals_line += f", {project_failures} project(s) failed — see ccrecall-import.log"
+            if index_failures:
+                totals_line += ", exchange keyword index build failed — see ccrecall-import.log"
             if not finished:
                 totals_line += ", aborted early — see ccrecall-import.log"
             print(totals_line)
@@ -711,7 +737,7 @@ def import_locked(
             db_size = db_path.stat().st_size
             print(f"Database size: {db_size / BYTES_PER_MB:.2f} MB")
 
-        total_failures = repair_failures + project_failures
+        total_failures = repair_failures + project_failures + index_failures
         if project_rejected:
             recorder.finish(run_history.OUTCOME_FAILED, run_history.REASON_ERROR)
         elif total_failures:

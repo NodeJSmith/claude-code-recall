@@ -26,7 +26,7 @@ from ccrecall.config import (
     log_hook_exception,
 )
 from ccrecall.db import SCHEMA_VERSION, get_connection
-from ccrecall.db_base import describe_schema_ahead
+from ccrecall.db_base import chunks_fts_exists, chunks_fts_missing, describe_schema_ahead, ensure_chunks_fts
 from ccrecall.db_vec import fetch_branch_messages, vec_available
 from ccrecall.embeddings import EMBEDDING_DIM, EMBEDDING_MODEL, EMBEDDING_VERSION
 from ccrecall.schema import SCHEMA, SCHEMA_CORE, SCHEMA_FTS5, detect_fts_support
@@ -2496,3 +2496,91 @@ class TestClaudeConfigDir:
             env={**dict(os.environ), "CLAUDE_CONFIG_DIR": str(tmp_path)},
         )
         assert result.returncode == 0, result.stderr
+
+
+class TestChunksFts:
+    """The chunks_fts exchange keyword index: built by ensure_chunks_fts, then kept in step by triggers."""
+
+    @staticmethod
+    def _matches(conn: sqlite3.Connection, term: str) -> list[int]:
+        rows = conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rowid", (term,))
+        return [row[0] for row in rows]
+
+    @staticmethod
+    def _insert_chunk(conn: sqlite3.Connection, user_text: str, assistant_text: str, index: int = 0) -> int:
+        conn.execute("INSERT OR IGNORE INTO projects (path, key, name) VALUES ('/p', '-p', 'p')")
+        conn.execute("INSERT OR IGNORE INTO sessions (uuid, project_id) VALUES ('sess-fts', 1)")
+        conn.execute("INSERT OR IGNORE INTO branches (session_id, leaf_uuid) VALUES (1, 'leaf-fts')")
+        cursor = conn.execute(
+            "INSERT INTO chunks (branch_id, exchange_index, content_hash, user_text, assistant_text)"
+            " VALUES (1, ?, 'h', ?, ?)",
+            (index, user_text, assistant_text),
+        )
+        conn.commit()
+        return cursor.lastrowid
+
+    @pytest.fixture
+    def conn(self, tmp_path):
+        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available in this SQLite build")
+            yield conn
+
+    def test_connection_alone_does_not_build_the_index(self, conn):
+        """Filling the index is slow, so opening a connection (as every hook does) never does it."""
+        assert chunks_fts_missing(conn)
+        assert not chunks_fts_exists(conn)
+
+    def test_ensure_fills_the_index_from_existing_chunks_once(self, conn):
+        first = self._insert_chunk(conn, "where is IntegrityError raised", "in upsert_project", index=0)
+        second = self._insert_chunk(conn, "flock based job lock", "see job_lock.py", index=1)
+
+        assert ensure_chunks_fts(conn) is True
+        assert ensure_chunks_fts(conn) is False
+        assert not chunks_fts_missing(conn)
+        assert self._matches(conn, "IntegrityError") == [first]
+        assert self._matches(conn, "upsert_project") == [first], "assistant text is indexed too"
+        assert self._matches(conn, "flock") == [second]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_chunk_rewrite_replaces_its_indexed_text(self, conn):
+        """Delete-and-reinsert (how embed_ops rewrites a chunk) leaves only the new text matchable."""
+        ensure_chunks_fts(conn)
+        old_id = self._insert_chunk(conn, "where is IntegrityError raised", "")
+        conn.execute("DELETE FROM chunks WHERE id = ?", (old_id,))
+        new_id = self._insert_chunk(conn, "flock based job lock", "")
+
+        assert self._matches(conn, "IntegrityError") == []
+        assert self._matches(conn, "flock") == [new_id]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_in_place_text_edit_is_reindexed(self, conn):
+        ensure_chunks_fts(conn)
+        chunk_id = self._insert_chunk(conn, "alembic migration", "")
+        conn.execute("UPDATE chunks SET user_text = 'sqlite migration' WHERE id = ?", (chunk_id,))
+
+        assert self._matches(conn, "alembic") == []
+        assert self._matches(conn, "sqlite") == [chunk_id]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_failed_fill_leaves_neither_index_nor_triggers(self, conn, tmp_path):
+        """Triggers without a filled index are the corruption case, so a failure rolls both back."""
+        self._insert_chunk(conn, "alembic migration", "")
+
+        class FailingFill(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if "'rebuild'" in sql:
+                    raise sqlite3.OperationalError("disk I/O error")
+                return super().execute(sql, *args)
+
+        failing = sqlite3.connect(tmp_path / "conv.db", factory=FailingFill)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+                ensure_chunks_fts(failing)
+            assert not failing.in_transaction
+        finally:
+            failing.close()
+
+        assert not chunks_fts_exists(conn)
+        triggers = conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'chunks_fts%'")
+        assert triggers.fetchall() == []

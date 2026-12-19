@@ -187,6 +187,36 @@ CREATE TRIGGER IF NOT EXISTS branches_au AFTER UPDATE ON branches BEGIN
 END;
 """
 
+# Keyword index over exchanges (chunks), the keyword half of search-messages. fts5 only:
+# an fts4 index has no BM25, and an unranked keyword list would only add noise to fusion.
+# Not part of SCHEMA_FTS5: building it means filling it from every existing chunk, which
+# only the background import does (db_base.ensure_chunks_fts). Separate statements rather
+# than a script because that runs them inside its transaction, where executescript would
+# commit. The chunk writers delete and re-insert a row to change its text; the update
+# trigger covers anything that edits text in place.
+CHUNKS_FTS5_STATEMENTS = (
+    """CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+  user_text,
+  assistant_text,
+  content=chunks,
+  content_rowid=id,
+  tokenize='porter unicode61'
+)""",
+    """CREATE TRIGGER IF NOT EXISTS chunks_fts_ai AFTER INSERT ON chunks BEGIN
+  INSERT INTO chunks_fts(rowid, user_text, assistant_text) VALUES (new.id, new.user_text, new.assistant_text);
+END""",
+    """CREATE TRIGGER IF NOT EXISTS chunks_fts_ad AFTER DELETE ON chunks BEGIN
+  INSERT INTO chunks_fts(chunks_fts, rowid, user_text, assistant_text)
+    VALUES('delete', old.id, old.user_text, old.assistant_text);
+END""",
+    """CREATE TRIGGER IF NOT EXISTS chunks_fts_au AFTER UPDATE OF user_text, assistant_text ON chunks BEGIN
+  INSERT INTO chunks_fts(chunks_fts, rowid, user_text, assistant_text)
+    VALUES('delete', old.id, old.user_text, old.assistant_text);
+  INSERT INTO chunks_fts(rowid, user_text, assistant_text) VALUES (new.id, new.user_text, new.assistant_text);
+END""",
+)
+SCHEMA_CHUNKS_FTS5 = "".join(f"{statement};\n" for statement in CHUNKS_FTS5_STATEMENTS)
+
 # FTS4 schema (fallback: porter stemming, no BM25 but supports MATCH + snippet)
 SCHEMA_FTS4 = """
 CREATE VIRTUAL TABLE IF NOT EXISTS branches_fts USING fts4(
@@ -207,8 +237,9 @@ CREATE TRIGGER IF NOT EXISTS branches_au AFTER UPDATE ON branches BEGIN
 END;
 """
 
-# Combined schema (core + FTS5) for test fixtures and simple single-shot setup
-SCHEMA = SCHEMA_CORE + SCHEMA_FTS5
+# Combined schema (core + both FTS5 indexes) for test fixtures and simple single-shot setup.
+# Real databases get chunks_fts from db_base.ensure_chunks_fts, not from here.
+SCHEMA = SCHEMA_CORE + SCHEMA_FTS5 + SCHEMA_CHUNKS_FTS5
 
 
 def detect_fts_support(conn: sqlite3.Connection) -> str | None:

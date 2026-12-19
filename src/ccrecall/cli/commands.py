@@ -573,7 +573,7 @@ def cmd_search_messages(
     db: _DB = DEFAULT_DB_PATH,
     ctx: CLIContextParam = DEFAULT_CLI_CONTEXT,
 ) -> None:
-    """Search individual exchanges by meaning, not exact keywords.
+    """Search individual exchanges by exact terms and by meaning.
 
     Accepts the query positionally (``ccrecall search-messages "auth bug"``) or
     via --query/-q — not both. Returns matched exchanges ranked by how
@@ -583,7 +583,10 @@ def cmd_search_messages(
     Date filters (--before/--after) are session-level (the exchange's session
     start time), not per-exchange, matching search and recent-chats.
 
-    With --json: {query, ranked, count, results: [{score, session_uuid, handle, exchange_index, user, assistant, ...}]}
+    With --json: {query, ranked, count, caveat, results: [{score, session_uuid, handle, exchange_index, user,
+    assistant, ...}]}. caveat is null, or one line saying the results are partial, such as keyword-only
+    because vector search couldn't run. When no search could run at all, the command exits 1 with a
+    search_unavailable error on stderr instead of printing an empty result.
     """
     # _QUERY_MODE's group validator already guarantees exactly one of
     # query_positional / query was supplied.

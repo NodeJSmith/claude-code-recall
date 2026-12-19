@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from ccrecall import job_lock
 from ccrecall.config import JOB_KEY_BACKFILL_EMBEDDINGS
-from ccrecall.db_base import commit_single_write, is_database_locked
+from ccrecall.db_base import is_database_locked
 from ccrecall.db_vec import fetch_branch_messages, write_chunk_embedding
 from ccrecall.embeddings import (
     EMBEDDING_MODEL,
@@ -296,6 +296,25 @@ def _prune_stale_chunks(cursor: sqlite3.Cursor, branch_db_id: int, indices_to_pr
     )
 
 
+def _commit_clear_and_prune(conn: sqlite3.Connection, branch_db_id: int, removed: set[int]) -> None:
+    """Commit the watermark clear and drop chunks of exchanges the branch no longer has.
+
+    Runs before inference, so a removed exchange's text leaves search even when
+    inference is skipped or fails. The first statement is a write, so
+    ``busy_timeout`` applies, as in ``commit_single_write``. ``removed`` comes from
+    an unlocked read; if an exchange reappears at one of those indices meanwhile,
+    its old chunk was stale anyway and the next embed writes a fresh one.
+    """
+    cursor = conn.cursor()
+    try:
+        cursor.execute("UPDATE branches SET embedding_version = 0 WHERE id = ?", (branch_db_id,))
+        _prune_stale_chunks(cursor, branch_db_id, removed)
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        raise
+
+
 def _should_stamp_watermark(exchange_hashes: dict[int, str], chunks: dict[int, dict]) -> bool:
     """Is every exchange's chunk current at full quality?
 
@@ -418,7 +437,9 @@ def embed_branch_chunks(
 
     1. Read and diff, with no write transaction.
     2. If any exchange needs embedding, commit the watermark clear, so a crash
-       during inference can't leave a false stamp.
+       during inference can't leave a false stamp, and drop the chunks of
+       exchanges the branch no longer has, so a rewind leaves search even if
+       inference never runs.
     3. With ``yield_to_backfill``, stop here while a backfill runs, so the two
        inference peaks don't stack. The clear stands, which is what keeps the
        branch eligible.
@@ -447,7 +468,8 @@ def embed_branch_chunks(
     if not needing_embed:
         return _finish_without_inference(conn, branch_db_id, exchanges, chunks)
 
-    commit_single_write(conn, "UPDATE branches SET embedding_version = 0 WHERE id = ?", (branch_db_id,))
+    removed = set(chunks) - {ex["index"] for ex in exchanges}
+    _commit_clear_and_prune(conn, branch_db_id, removed)
 
     if yield_to_backfill:
         backfill = job_lock.probe(JOB_KEY_BACKFILL_EMBEDDINGS)

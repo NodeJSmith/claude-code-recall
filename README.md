@@ -164,7 +164,7 @@ Semantic fusion is automatically disabled when:
 - `fastembed` cannot be imported
 - `sqlite-vec` cannot be loaded on the connection (e.g. Python built without loadable extensions)
 
-In all cases, search falls back to keyword-only and returns results normally. When this happens (or when embedding coverage is still catching up below ~95%), a recall appends a one-line caveat to its own results so you know they may be partial — surfaced only when you actually run a recall, never as a standalone nag. `ccrecall doctor` reports `embedding-unavailable` when semantic search is off.
+In all cases, search falls back to keyword-only and returns results normally. `search-messages` does the same with its own keyword index, which covers the exchanges that have been embedded. The background import builds that index once after an upgrade; until then `search-messages` runs vector-only and says so. If neither half can run (no keyword index and no vector search), it exits 1 with a `search_unavailable` error rather than printing an empty result. When this happens (or when embedding coverage is still catching up below ~95%), a recall appends a one-line caveat to its own results so you know they may be partial — surfaced only when you actually run a recall, never as a standalone nag. `ccrecall doctor` reports `embedding-unavailable` when semantic search is off.
 
 ## Skills
 
@@ -211,7 +211,7 @@ These are the `ccrecall` subcommands the `/ccr-*` skills invoke. You can run the
 |---|---|
 | `ccrecall recent` | Prints recent sessions from the DB in markdown (default) or JSON. Used by `/ccr-recall` |
 | `ccrecall search` | Searches sessions by keyword fused with vector similarity (FTS5 → FTS4 → LIKE fallback, RRF-fused with jina embeddings when available). Used by `/ccr-recall` |
-| `ccrecall search-messages` | Searches individual exchanges by semantic similarity and returns short excerpts with their session handle. Used by `/ccr-recall` |
+| `ccrecall search-messages` | Searches individual exchanges by keyword and semantic similarity, fused the same way as `search`, and returns short excerpts with their session handle. Used by `/ccr-recall` |
 | `ccrecall tail` | Reads the tail of a prior session's transcript to recover the last instruction and any unanswered question. Used by `/ccr-resume` and `/ccr-recall` |
 | `ccrecall backfill embeddings` | Opt-in seeding of embeddings for historical active-leaf branches (jina-v2-small-en via fastembed). Not auto-spawned. Supports `--days N` / `--limit N` / `--threads N`; throttled via `nice` + a single inference thread by default. Resumable |
 | `ccrecall backfill recaps` | Opt-in recap generation for stopped sessions (one Claude call each, through your Claude Code login). Supports `--days N` / `--limit N` / `--idle-minutes N`. See [Session recaps](#session-recaps) |

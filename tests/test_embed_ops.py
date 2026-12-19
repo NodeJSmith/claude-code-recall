@@ -668,6 +668,20 @@ class TestNoLockDuringInference:
         assert file_db.chunks() == before
         assert file_db.watermark() == 0
 
+    def test_failed_inference_still_drops_chunks_of_removed_exchanges(self, file_db):
+        file_db.set_messages(("q0", "a0"), ("q1", "a1"))
+        file_db.embed()
+        file_db.set_messages(("q0 edited", "a0"))
+
+        with (
+            patch("ccrecall.embed_ops.cap_for_embedding", side_effect=_fake_cap),
+            patch("ccrecall.embed_ops.embed_batch", side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError),
+        ):
+            embed_branch_chunks(file_db.conn, file_db.branch_id)
+
+        assert set(file_db.chunks()) == {0}
+
 
 @VEC_SKIP
 class TestWriteStepRecheck:
@@ -857,6 +871,19 @@ class TestYieldToBackfill:
         assert outcome == (0, False)
         assert mock_embed.call_count == 0
         assert file_db.watermark() == 0
+
+    def test_skipped_inference_still_drops_chunks_of_removed_exchanges(self, file_db, hold_job_lock):
+        """A rewind's abandoned exchange must not stay searchable while inference waits."""
+        file_db.set_messages(("q0", "a0"), ("q1", "a1"))
+        file_db.embed()
+        file_db.set_messages(("q0 edited", "a0"))
+        hold_job_lock(JOB_KEY_BACKFILL_EMBEDDINGS)
+
+        with patch("ccrecall.embed_ops.embed_batch") as mock_embed:
+            embed_branch_chunks(file_db.conn, file_db.branch_id, yield_to_backfill=True)
+
+        assert mock_embed.call_count == 0
+        assert set(file_db.chunks()) == {0}
 
     def test_killed_backfill_record_does_not_skip_and_is_left_in_place(self, file_db):
         file_db.set_messages(("q", "a"))
