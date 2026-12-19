@@ -13,7 +13,7 @@ from ccrecall.fusion import rrf_scored
 from ccrecall.health import RECALL_CAVEAT_COVERAGE_THRESHOLD
 from ccrecall.models import LOGGER_NAME
 from ccrecall.search_hydrate import dedup_by_session, hydrate_cards
-from ccrecall.search_query import EMPTY_SCOPE, ScopeFilter, get_fts_branch_ids
+from ccrecall.search_query import EMPTY_SCOPE, ScopeFilter, get_fts_branch_ids, get_fts_chunk_ids
 from ccrecall.search_vector import execute_chunk_knn, get_vec_chunk_ids, hydrate_snippets
 
 log = logging.getLogger(LOGGER_NAME)
@@ -164,47 +164,76 @@ def keep_in_top(ids: list[int], keep: int, n: int) -> list[int]:
 def search_messages(
     conn: sqlite3.Connection,
     query: str,
+    fts_level: str | None,
     max_results: int = 5,
     scope: ScopeFilter = EMPTY_SCOPE,
 ) -> tuple[list[dict], bool]:
     """Search for matched exchanges (Entrypoint B), returning (snippets, ranked).
 
-    Uses chunk-KNN via execute_chunk_knn with NO per-branch rollup — multiple
-    matching chunks in one session all appear as separate snippet results.
-    ranked=False only on the pre-KNN gates (empty query, model unavailable,
-    chunk_vec unavailable, or embed_text failure). Once the KNN runs, ranked=True:
-    a sqlite3.Error inside execute_chunk_knn degrades to an empty list that is
-    indistinguishable from "no matches" at this layer, so both stay ranked=True.
-    There is no keyword fallback for B in this landing — deferred to issue #34.
+    Fuses two exchange-level rankings with no per-session rollup, so several
+    exchanges of one session can all appear: BM25 over chunks_fts (fts5 only) and
+    chunk-KNN. Either half alone answers when the other can't run. ranked is True
+    whenever a half ran; it is False only for an empty query or when neither half
+    could run.
     """
-
     if not query.split():
         return [], False
 
-    if not model_available():
+    cursor = conn.cursor()
+    top_k = max(max_results * OVERFETCH_MULTIPLIER, OVERFETCH_FLOOR)
+    keyword_hits = get_fts_chunk_ids(cursor, query, top_k, scope=scope) if fts_level == "fts5" else None
+    vector_hits = exchange_vector_hits(conn, cursor, query, top_k, scope)
+    if keyword_hits is None and vector_hits is None:
         return [], False
 
-    if not chunk_vec_queryable(conn):
-        return [], False
+    scored = fuse_exchange_hits(keyword_hits, vector_hits, max_results)
+    snippets = hydrate_snippets(cursor, scored)
+    log.info("Message search for %r returned %d snippet(s)", query, len(snippets))
+    return snippets, True
 
+
+def exchange_vector_hits(
+    conn: sqlite3.Connection,
+    cursor: sqlite3.Cursor,
+    query: str,
+    top_k: int,
+    scope: ScopeFilter,
+) -> list[tuple[int, float]] | None:
+    """(chunk_id, score_raw) pairs from chunk-KNN, closest first; None when vector search can't run.
+
+    score_raw is 1 - distance (L2-normalized vectors, so higher is better).
+    """
+    if not model_available() or not chunk_vec_queryable(conn):
+        return None
     try:
         query_vec = embed_text(query)
     except Exception:  # embed_text wraps a third-party model stack (fastembed/onnxruntime)
-        return [], False
+        log.exception("embedding the search query failed")
+        return None
+    raw = execute_chunk_knn(cursor, query_vec, top_k, scope=scope)
+    return [(chunk_id, 1.0 - distance) for chunk_id, _branch_id, distance in raw]
 
-    top_k = max(max_results * OVERFETCH_MULTIPLIER, OVERFETCH_FLOOR)
-    cursor = conn.cursor()
 
-    raw = execute_chunk_knn(cursor, query_vec, top_k, scope=scope, target_results=max_results)
-    if not raw:
-        # Either no matches or a DB error caught inside execute_chunk_knn;
-        # both cases return ranked=True (vec was available but yielded nothing).
-        return [], True
+def fuse_exchange_hits(
+    keyword_hits: list[tuple[int, float]] | None,
+    vector_hits: list[tuple[int, float]] | None,
+    max_results: int,
+) -> list[tuple[int, float]]:
+    """The top max_results (chunk_id, score_raw) pairs from whichever rankings ran.
 
-    ordered = raw[:max_results]
-    snippets = hydrate_snippets(cursor, ordered)
-    log.info("Message search for %r returned %d snippet(s)", query, len(snippets))
-    return snippets, True
+    With both, RRF with the keyword list weighted FTS_FUSION_WEIGHT and its top match
+    kept within max_results, as search_sessions does; score_raw is then the RRF score.
+    With one, its own order and score.
+    """
+    if keyword_hits is None or vector_hits is None:
+        return (keyword_hits or vector_hits or [])[:max_results]
+    keyword_ids = [chunk_id for chunk_id, _score in keyword_hits]
+    vector_ids = [chunk_id for chunk_id, _score in vector_hits]
+    rrf = dict(rrf_scored([keyword_ids, vector_ids], weights=[FTS_FUSION_WEIGHT, 1.0]))
+    ordered = list(rrf)
+    if keyword_ids:
+        ordered = keep_in_top(ordered, keyword_ids[0], max_results)
+    return [(chunk_id, rrf[chunk_id]) for chunk_id in ordered[:max_results]]
 
 
 def compute_caveat(conn: sqlite3.Connection) -> str | None:

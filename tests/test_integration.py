@@ -520,7 +520,7 @@ class TestSearchMessagesToolContentMatch:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=fake_vec),
         ):
-            snippets, ranked = search_messages(conn, "retry task", max_results=5)
+            snippets, ranked = search_messages(conn, "retry task", "fts5", max_results=5)
 
         assert ranked is True
         assert snippets, "expected at least one snippet"

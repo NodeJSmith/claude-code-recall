@@ -213,20 +213,19 @@ def get_vec_chunk_ids(
 
 def hydrate_snippets(
     cursor: sqlite3.Cursor,
-    chunk_hits: list[tuple[int, int, float]],
+    chunk_hits: list[tuple[int, float]],
 ) -> list[dict]:
     """Hydrate Track B snippet dicts from chunk rows + branch/session/project join.
 
-    chunk_hits is [(chunk_id, branch_id, distance)] in score order (closest first).
-    Returns one snippet dict per hit preserving order.
-    score_raw = 1.0 - distance (L2-normalized vectors, lower distance = better → higher score_raw = better).
-    match_terms=[] and matched_role=None because the whole exchange is the vector match unit
-    (no discrete term hits on the KNN path; the deferred keyword B path populates these fields).
+    chunk_hits is [(chunk_id, score_raw)] in result order (best first); score_raw is
+    whatever ranked the hit (RRF, BM25 or 1 - distance) and is carried through as-is.
+    Returns one snippet dict per hit preserving order. match_terms=[] and
+    matched_role=None because the whole exchange is the match unit.
     """
     if not chunk_hits:
         return []
 
-    chunk_ids = [cid for cid, _bid, _dist in chunk_hits]
+    chunk_ids = [cid for cid, _score in chunk_hits]
 
     placeholders = ",".join("?" * len(chunk_ids))
     rows = cursor.execute(
@@ -246,7 +245,7 @@ def hydrate_snippets(
     row_map: dict[int, tuple] = {row[0]: row for row in rows}
 
     snippets: list[dict] = []
-    for cid, _bid, dist in chunk_hits:
+    for cid, score_raw in chunk_hits:
         row = row_map.get(cid)
         if row is None:
             continue
@@ -276,7 +275,7 @@ def hydrate_snippets(
                 "assistant": assistant_text,
                 "match_terms": [],
                 "matched_role": None,
-                "score_raw": 1.0 - dist,
+                "score_raw": score_raw,
             }
         )
 

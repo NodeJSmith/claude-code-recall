@@ -280,7 +280,7 @@ def rank_sessions(conn, fts_level: str | None, q: dict, scope: ScopeFilter) -> l
             keyword_only=q.get("keyword_only", False),
         )
         return [c["session_uuid"] for c in cards]
-    snippets, _ = search_messages(conn, q["query"], max_results=MESSAGE_FETCH, scope=scope)
+    snippets, _ = search_messages(conn, q["query"], fts_level, max_results=MESSAGE_FETCH, scope=scope)
     return list(dict.fromkeys(s["session_uuid"] for s in snippets))
 
 

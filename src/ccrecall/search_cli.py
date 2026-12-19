@@ -101,7 +101,9 @@ def run_messages(
     try:
         settings = resolve_db_settings(db)
         with get_connection(settings, load_vec=True) as conn:
-            snippets, ranked = search_messages(conn, query=query, max_results=max_results, scope=scope)
+            snippets, ranked = search_messages(
+                conn, query=query, fts_level=detect_fts_support(conn), max_results=max_results, scope=scope
+            )
 
         if output_format == "json":
             json_snippets = [format_snippet_json(s) for s in snippets]

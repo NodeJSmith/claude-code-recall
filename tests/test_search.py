@@ -12,6 +12,7 @@ import sqlite_vec
 from conftest import make_vec_conn
 
 from ccrecall import search_conversations, search_vector
+from ccrecall.db import get_connection
 from ccrecall.db_vec import (
     upsert_chunk_vec,
     vec_available,
@@ -26,6 +27,7 @@ from ccrecall.search_cli import MAX_SEARCH_RESULTS, format_markdown, run, run_me
 from ccrecall.search_conversations import (
     OVERFETCH_FLOOR,
     compute_caveat,
+    fuse_exchange_hits,
     keep_in_top,
     search_messages,
     search_sessions,
@@ -2201,8 +2203,9 @@ def _seed_two_chunks_same_branch(
 class TestSearchMessages:
     """Entrypoint B — chunk-KNN without rollup, snippet shape."""
 
-    def test_passes_max_results_as_chunk_knn_target(self):
-        """Track B asks chunk-KNN for enough filtered snippet hits, not just the raw window."""
+    def test_asks_chunk_knn_for_a_full_fusion_window(self):
+        """Track B asks chunk-KNN for the whole overfetch window of scoped hits, not just
+        max_results, so fusion has vector candidates to weigh against the keyword list."""
         conn = sqlite3.connect(":memory:")
 
         with (
@@ -2218,10 +2221,10 @@ class TestSearchMessages:
                 return_value=[{"session_uuid": "sess", "exchange_index": 0}],
             ),
         ):
-            search_messages(conn, "test query", max_results=2, scope=ScopeFilter(projects=["alpha"]))
+            search_messages(conn, "test query", None, max_results=2, scope=ScopeFilter(projects=["alpha"]))
 
-        assert execute_mock.call_args.kwargs["target_results"] == 2
         assert execute_mock.call_args.args[2] == OVERFETCH_FLOOR
+        assert execute_mock.call_args.kwargs.get("target_results") in (None, OVERFETCH_FLOOR)
         conn.close()
 
     @pytest.mark.skipif(
@@ -2269,7 +2272,9 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", max_results=2, scope=ScopeFilter(projects=["alpha"]))
+            snippets, ranked = search_messages(
+                conn, "test query", "fts5", max_results=2, scope=ScopeFilter(projects=["alpha"])
+            )
 
         assert ranked is True
         assert [snippet["session_uuid"] for snippet in snippets] == ["sess-alpha-mid", "sess-alpha-far"]
@@ -2291,7 +2296,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", max_results=10)
+            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert ranked is True
         # Both chunk hits for the same session must appear (B does NOT roll up to session)
@@ -2315,7 +2320,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, _ranked = search_messages(conn, "test query", max_results=10)
+            snippets, _ranked = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert snippets, "Expected snippets to be non-empty"
         s = snippets[0]
@@ -2340,7 +2345,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, _ranked = search_messages(conn, "test query", max_results=10)
+            snippets, _ranked = search_messages(conn, "test query", "fts5", max_results=10)
 
         s0 = next(s for s in snippets if s["exchange_index"] == 0)
         assert s0["user"] == "first exchange user turn", "user field must come from chunks.user_text"
@@ -2349,38 +2354,31 @@ class TestSearchMessages:
         )
         conn.close()
 
-    def test_vec0_unavailable_returns_ranked_false_empty(self):
-        """when chunk_vec_queryable returns False, search_messages returns ([], False)."""
+    def test_neither_half_available_returns_ranked_false_empty(self):
+        """No vector table and no keyword index: search_messages returns ([], False)."""
         conn = sqlite3.connect(":memory:")
         # No sqlite-vec extension loaded → chunk_vec_queryable returns False
         with patch("ccrecall.search_conversations.model_available", return_value=True):
-            snippets, ranked = search_messages(conn, "some query", max_results=5)
-        assert snippets == [], "vec0 unavailable: must return empty list"
-        assert ranked is False, "vec0 unavailable: must return ranked=False"
+            snippets, ranked = search_messages(conn, "some query", None, max_results=5)
+        assert snippets == []
+        assert ranked is False
         conn.close()
 
-    def test_run_messages_vec0_unavailable_returns_empty_envelope(self, tmp_path, capsys):
-        """run_messages with vec0 unavailable emits an empty ranked:false JSON
-        envelope and returns normally (no SystemExit), so the CLI process exits 0."""
+    def test_run_messages_vec0_unavailable_runs_keyword_search(self, tmp_path, capsys):
+        """run_messages with vec0 unavailable still answers from the keyword index."""
         db_path = tmp_path / "test.db"
-        c = sqlite3.connect(str(db_path))
-        c.executescript(SCHEMA_CORE)
-        c.commit()
-        c.close()
+        with get_connection(settings={"db_path": str(db_path)}) as conn:
+            _seed_branch_with_chunk(conn, "sess-kw", "the alembic migration failed", "summary")
 
-        # Patch chunk_vec_queryable at the search module level to simulate unavailability
         with (
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.chunk_vec_queryable", return_value=False),
         ):
-            result = run_messages(query="some query", output_format="json", db=db_path)
+            run_messages(query="alembic", output_format="json", db=db_path)
 
-        assert result is None, "run_messages returns normally on the vec0-unavailable path → CLI exits 0"
-        captured = capsys.readouterr()
-        data = json.loads(captured.out)
-        assert data["ranked"] is False, "envelope must have ranked:false when vec0 unavailable"
-        assert data["results"] == [], "envelope must have empty results when vec0 unavailable"
-        assert data["count"] == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data["ranked"] is True
+        assert [r["session_uuid"] for r in data["results"]] == ["sess-kw"]
 
     @pytest.mark.skipif(
         not _vec_available(),
@@ -2397,7 +2395,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", max_results=10)
+            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert snippets, "Expected non-empty snippets for contract parity check"
         normalized = apply_scores(snippets, ranked)
@@ -2446,7 +2444,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", max_results=2)
+            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=2)
 
         normalized = apply_scores(snippets, ranked)
         md = format_snippet_markdown(normalized[0])
@@ -2456,6 +2454,75 @@ class TestSearchMessages:
         assert "User:" in md
         assert "Asst:" in md
         conn.close()
+
+
+class TestSearchMessagesKeywordFusion:
+    """search-messages fuses BM25 over chunks_fts with chunk-KNN (#53)."""
+
+    @pytest.mark.skipif(not _vec_available(), reason="sqlite-vec not available")
+    def test_exact_term_match_ranks_in_despite_closer_vector_hits(self):
+        """An exchange naming the exact term makes the results even when its vector is the farthest."""
+        conn = make_vec_conn()
+        query_vec, near_vec, _mid_vec, far_vec = _scope_retry_vectors()
+        for i in range(8):
+            _seed_retry_candidate(conn, uuid=f"sess-near-{i}", content=f"unrelated chatter {i}", embed_vec=near_vec)
+        _seed_retry_candidate(
+            conn, uuid="sess-exact", content="upsert_project raised IntegrityError on a moved repo", embed_vec=far_vec
+        )
+
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
+        ):
+            snippets, ranked = search_messages(conn, "IntegrityError", "fts5", max_results=3)
+
+        assert ranked is True
+        assert "sess-exact" in [s["session_uuid"] for s in snippets]
+        conn.close()
+
+    def test_keyword_results_when_vector_search_is_unavailable(self, search_db):
+        """No sqlite-vec on the connection: the keyword half still answers, ranked by BM25."""
+        if detect_fts_support(search_db) != "fts5":
+            pytest.skip("FTS5 not available")
+        _seed_branch_with_chunk(search_db, "sess-chunk", "the alembic migration failed", "summary")
+
+        with patch("ccrecall.search_conversations.model_available", return_value=True):
+            snippets, ranked = search_messages(search_db, "alembic", "fts5", max_results=5)
+
+        assert ranked is True
+        assert [s["session_uuid"] for s in snippets] == ["sess-chunk"]
+        assert snippets[0]["user"] == "the alembic migration failed"
+
+    def test_keyword_scope_filters_apply(self, search_db):
+        """The keyword half honours the same scope filters as the vector half."""
+        if detect_fts_support(search_db) != "fts5":
+            pytest.skip("FTS5 not available")
+        _seed_branch_with_chunk(search_db, "sess-in", "alembic upgrade", "s", project="alpha")
+        _seed_branch_with_chunk(search_db, "sess-out", "alembic downgrade", "s", project="beta")
+
+        with patch("ccrecall.search_conversations.model_available", return_value=False):
+            snippets, _ranked = search_messages(
+                search_db, "alembic", "fts5", max_results=5, scope=ScopeFilter(projects=["alpha"])
+            )
+
+        assert [s["session_uuid"] for s in snippets] == ["sess-in"]
+
+
+class TestFuseExchangeHits:
+    def test_one_ranking_keeps_its_own_order_and_scores(self):
+        assert fuse_exchange_hits(None, [(7, 0.9), (8, 0.5), (9, 0.1)], 2) == [(7, 0.9), (8, 0.5)]
+        assert fuse_exchange_hits([(3, 4.2)], None, 5) == [(3, 4.2)]
+
+    def test_top_keyword_hit_is_kept_within_max_results(self):
+        """A keyword-only hit can't be pushed out by exchanges both lists contain."""
+        shared = list(range(10, 20))
+        keyword = [(99, 9.0)] + [(i, 1.0) for i in shared]
+        vector = [(i, 0.9) for i in shared]
+
+        fused = fuse_exchange_hits(keyword, vector, 3)
+
+        assert len(fused) == 3
+        assert 99 in [chunk_id for chunk_id, _score in fused]
 
 
 # Reactive coverage caveat
@@ -2768,7 +2835,7 @@ class TestSearchMessagesDateFilters:
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
             snippets, ranked = search_messages(
-                conn, "test query", max_results=10, scope=ScopeFilter(before="2025-03-01")
+                conn, "test query", "fts5", max_results=10, scope=ScopeFilter(before="2025-03-01")
             )
 
         assert ranked is True
@@ -2905,7 +2972,7 @@ class TestLeaveOutCurrentSession:
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
             snippets, _ranked = search_messages(
-                conn, "test query", max_results=1, scope=ScopeFilter(exclude_session="sess-current")
+                conn, "test query", "fts5", max_results=1, scope=ScopeFilter(exclude_session="sess-current")
             )
 
         assert [s["session_uuid"] for s in snippets] == ["sess-past"]
