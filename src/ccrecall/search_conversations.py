@@ -23,8 +23,6 @@ from ccrecall.search_vector import execute_chunk_knn, get_vec_chunk_ids, hydrate
 
 log = logging.getLogger(LOGGER_NAME)
 
-KnnHits = TypeVar("KnnHits")
-
 # Each ranker (FTS, vector KNN) is over-fetched before fusion + per-session dedup,
 # so the post-filter top-N still has enough candidates: top_k = max(N * mult, floor).
 OVERFETCH_MULTIPLIER = 4
@@ -49,6 +47,9 @@ REASON_CAUSES = {
     REASON_KNN_ERROR: "vector search failed",
     REASON_NO_KEYWORD_INDEX: "keyword index not built yet or unavailable",
 }
+
+
+KnnHits = TypeVar("KnnHits")
 
 
 class SearchResult(NamedTuple):
@@ -102,11 +103,13 @@ def search_sessions(
 
     cursor = conn.cursor()
     chunk_top_k = overfetch(max_results) * CHUNK_COLLAPSE_FACTOR
-    chunk_hits, degraded = (
-        (None, None)
-        if keyword_only
-        else run_vector_half(conn, query, lambda vec: get_vec_chunk_ids(cursor, vec, chunk_top_k, scope=scope))
-    )
+    if keyword_only:
+        return keyword_session_search(cursor, query, fts_level, max_results, scope, degraded=None)
+
+    def session_knn(query_vec: list[float]) -> list[tuple[int, float, int]]:
+        return get_vec_chunk_ids(cursor, query_vec, chunk_top_k, scope=scope)
+
+    chunk_hits, degraded = run_vector_half(conn, query, session_knn)
     if chunk_hits is None:
         return keyword_session_search(cursor, query, fts_level, max_results, scope, degraded)
     return fused_session_search(cursor, query, fts_level, max_results, scope, chunk_hits)

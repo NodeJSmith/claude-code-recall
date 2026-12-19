@@ -590,13 +590,10 @@ def build_chunks_fts(conn: sqlite3.Connection, logger: logging.Logger) -> tuple[
     """
     try:
         built = ensure_chunks_fts(conn)
-    except sqlite3.OperationalError as exc:
-        if is_database_locked(exc):
+    except sqlite3.Error as exc:
+        if isinstance(exc, sqlite3.OperationalError) and is_database_locked(exc):
             logger.warning("exchange keyword index build skipped: database busy; the next import retries")
             return 1, 1
-        logger.exception("building the exchange keyword index failed")
-        return 1, 0
-    except sqlite3.Error:
         logger.exception("building the exchange keyword index failed")
         return 1, 0
     if built:

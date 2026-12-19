@@ -2232,7 +2232,6 @@ class TestSearchMessages:
             search_messages(conn, "test query", None, max_results=2, scope=ScopeFilter(projects=["alpha"]))
 
         assert execute_mock.call_args.args[2] == OVERFETCH_FLOOR
-        assert execute_mock.call_args.kwargs.get("target_results") in (None, OVERFETCH_FLOOR)
         conn.close()
 
     @pytest.mark.skipif(
@@ -3092,9 +3091,7 @@ class TestLeaveOutCurrentSession:
         conn.commit()
 
         # A first window of 2 holds only the excluded session's nearer chunks.
-        rows = execute_chunk_knn(
-            conn.cursor(), query_vec, top_k=2, scope=ScopeFilter(exclude_session="sess-current"), target_results=1
-        )
+        rows = execute_chunk_knn(conn.cursor(), query_vec, top_k=2, scope=ScopeFilter(exclude_session="sess-current"))
 
         assert [branch_id for _chunk, branch_id, _dist in rows] == [past]
         conn.close()

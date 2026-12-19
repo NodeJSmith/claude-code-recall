@@ -97,22 +97,20 @@ def execute_chunk_knn(
     query_vec: list[float],
     top_k: int,
     scope: ScopeFilter = EMPTY_SCOPE,
-    target_results: int | None = None,
 ) -> list[tuple[int, int, float]]:
     """Shared chunk-KNN core: adaptively retry vec MATCH until filtered results fill the target.
 
     Returns [(chunk_id, branch_id, distance)] without any per-branch rollup —
     both A's rollup and B's no-rollup path build on this single MATCH query.
-    When target_results is provided, retry growth continues until that many
-    scoped/current chunks are recovered, the global vector corpus is exhausted, or the
-    window reaches SQLITE_VEC_MAX_K; past that, scoped chunks farther out are unreachable.
+    Retry growth continues until top_k scoped/current chunks are recovered, the global
+    vector corpus is exhausted, or the window reaches SQLITE_VEC_MAX_K; past that,
+    scoped chunks farther out are unreachable.
     Filters to current embedding version + model at the chunk grain, so
     a partially re-embedded branch still contributes its already-current chunks.
     A sqlite3.Error propagates: the callers degrade to keyword-only results and say
     so, which an empty list would hide behind "no matches".
     """
-    requested_results = target_results if target_results is not None else top_k
-    if top_k <= 0 or requested_results <= 0:
+    if top_k <= 0:
         return []
 
     serialized = sqlite_vec.serialize_float32(query_vec)
@@ -129,8 +127,8 @@ def execute_chunk_knn(
 
         filtered_rows = _filter_chunk_knn_rows(cursor, knn_rows, scope)
 
-        if len(filtered_rows) >= requested_results:
-            return filtered_rows[:requested_results]
+        if len(filtered_rows) >= top_k:
+            return filtered_rows[:top_k]
 
         if eligible_candidates is None:
             eligible_candidates = _count_eligible_scoped_current_chunks(cursor, scope)
@@ -138,7 +136,7 @@ def execute_chunk_knn(
         if eligible_candidates == 0:
             return []
 
-        max_possible_results = min(requested_results, eligible_candidates)
+        max_possible_results = min(top_k, eligible_candidates)
         if len(filtered_rows) >= max_possible_results:
             return filtered_rows[:max_possible_results]
 
