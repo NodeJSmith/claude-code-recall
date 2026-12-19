@@ -211,7 +211,7 @@ These are the `ccrecall` subcommands the `/ccr-*` skills invoke. You can run the
 |---|---|
 | `ccrecall recent` | Prints recent sessions from the DB in markdown (default) or JSON. Used by `/ccr-recall` |
 | `ccrecall search` | Searches sessions by keyword fused with vector similarity (FTS5 → FTS4 → LIKE fallback, RRF-fused with jina embeddings when available). Used by `/ccr-recall` |
-| `ccrecall search-messages` | Searches individual exchanges by semantic similarity and returns short excerpts with their session handle. Used by `/ccr-recall` |
+| `ccrecall search-messages` | Searches individual exchanges by keyword and semantic similarity, fused the same way as `search`, and returns short excerpts with their session handle. Used by `/ccr-recall` |
 | `ccrecall tail` | Reads the tail of a prior session's transcript to recover the last instruction and any unanswered question. Used by `/ccr-resume` and `/ccr-recall` |
 | `ccrecall backfill embeddings` | Opt-in seeding of embeddings for historical active-leaf branches (jina-v2-small-en via fastembed). Not auto-spawned. Supports `--days N` / `--limit N` / `--threads N`; throttled via `nice` + a single inference thread by default. Resumable |
 | `ccrecall backfill recaps` | Opt-in recap generation for stopped sessions (one Claude call each, through your Claude Code login). Supports `--days N` / `--limit N` / `--idle-minutes N`. See [Session recaps](#session-recaps) |

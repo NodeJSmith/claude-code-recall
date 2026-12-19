@@ -108,47 +108,32 @@ def execute_chunk_knn(
     window reaches SQLITE_VEC_MAX_K; past that, scoped chunks farther out are unreachable.
     Filters to current embedding version + model at the chunk grain, so
     a partially re-embedded branch still contributes its already-current chunks.
-    Returns empty list on sqlite3.Error so callers can degrade; non-DB bugs propagate.
+    A sqlite3.Error propagates: the callers degrade to keyword-only results and say
+    so, which an empty list would hide behind "no matches".
     """
     requested_results = target_results if target_results is not None else top_k
     if top_k <= 0 or requested_results <= 0:
         return []
 
-    try:
-        serialized = sqlite_vec.serialize_float32(query_vec)
-    except sqlite3.Error:
-        log.exception("vec serialize failed")
-        return []
+    serialized = sqlite_vec.serialize_float32(query_vec)
 
     total_candidates: int | None = None
     eligible_candidates: int | None = None
     current_k = min(top_k, SQLITE_VEC_MAX_K)
 
     while True:
-        try:
-            knn_rows = _run_chunk_knn(cursor, serialized, current_k)
-        except sqlite3.Error:
-            log.exception("chunk KNN query failed")
-            return []
+        knn_rows = _run_chunk_knn(cursor, serialized, current_k)
 
         if not knn_rows:
             return []
 
-        try:
-            filtered_rows = _filter_chunk_knn_rows(cursor, knn_rows, scope)
-        except sqlite3.Error:
-            log.exception("chunk KNN filter failed")
-            return []
+        filtered_rows = _filter_chunk_knn_rows(cursor, knn_rows, scope)
 
         if len(filtered_rows) >= requested_results:
             return filtered_rows[:requested_results]
 
         if eligible_candidates is None:
-            try:
-                eligible_candidates = _count_eligible_scoped_current_chunks(cursor, scope)
-            except sqlite3.Error:
-                log.exception("eligible chunk count query failed")
-                return []
+            eligible_candidates = _count_eligible_scoped_current_chunks(cursor, scope)
 
         if eligible_candidates == 0:
             return []
@@ -162,11 +147,7 @@ def execute_chunk_knn(
             return filtered_rows[:max_possible_results]
 
         if total_candidates is None:
-            try:
-                total_candidates = _count_total_vec_candidates(cursor)
-            except sqlite3.Error:
-                log.exception("total vec candidate count query failed")
-                return []
+            total_candidates = _count_total_vec_candidates(cursor)
 
         reached_global_corpus_ceiling = total_candidates == 0 or current_k >= total_candidates
         if reached_global_corpus_ceiling:
@@ -193,8 +174,8 @@ def get_vec_chunk_ids(
     """Return ordered (branch_id, distance, chunk_id) from chunk-vec KNN (Entrypoint A).
 
     Applies best-chunk-per-branch max rollup on top of execute_chunk_knn, keeping
-    the first (closest) chunk per branch in KNN order. Returns empty list on DB
-    error so the caller degrades to keyword search; non-DB bugs propagate.
+    the first (closest) chunk per branch in KNN order. A sqlite3.Error propagates
+    to the caller, which degrades to keyword search.
     """
     raw = execute_chunk_knn(cursor, query_vec, top_k, scope=scope)
     if not raw:

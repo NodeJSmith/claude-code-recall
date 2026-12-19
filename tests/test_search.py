@@ -26,6 +26,8 @@ from ccrecall.schema import SCHEMA, SCHEMA_CORE, detect_fts_support
 from ccrecall.search_cli import MAX_SEARCH_RESULTS, format_markdown, run, run_messages
 from ccrecall.search_conversations import (
     OVERFETCH_FLOOR,
+    SearchResult,
+    SearchUnavailable,
     compute_caveat,
     fuse_exchange_hits,
     keep_in_top,
@@ -189,7 +191,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(search_db, "pytest", fts_level, max_results=10)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=10)
         assert len(results) >= 2, "Should match sessions mentioning 'pytest'"
         uuids = {r["session_uuid"] for r in results}
         assert "sess-alpha-1" in uuids
@@ -200,13 +202,13 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(search_db, "database migration", fts_level, max_results=10)
+        results, _ranked, _degraded = search_sessions(search_db, "database migration", fts_level, max_results=10)
         assert len(results) >= 1
         assert any(r["session_uuid"] == "sess-alpha-2" for r in results)
 
     def test_empty_query_returns_empty(self, search_db):
         fts_level = detect_fts_support(search_db)
-        results, _ranked = search_sessions(search_db, "", fts_level)
+        results, _ranked, _degraded = search_sessions(search_db, "", fts_level)
         assert results == []
 
     def test_max_results_respected(self, search_db):
@@ -214,7 +216,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(search_db, "pytest", fts_level, max_results=1)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=1)
         assert len(results) <= 1
 
     def test_project_filter(self, search_db):
@@ -222,7 +224,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level, max_results=10, scope=ScopeFilter(projects=["alpha"])
         )
         assert all(r["project"] == "alpha" for r in results), "Should only return alpha project"
@@ -234,7 +236,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(search_db, "pytest fixtures", fts_level, max_results=5)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest fixtures", fts_level, max_results=5)
         matching = [r for r in results if r["session_uuid"] == "sess-alpha-1"]
         assert len(matching) == 1
         card = matching[0]
@@ -248,7 +250,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level, max_results=10, scope=ScopeFilter(session_id="sess-alpha-1")
         )
         assert len(results) == 1
@@ -259,7 +261,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level, max_results=10, scope=ScopeFilter(session_id="sess")
         )
         uuids = {r["session_uuid"] for r in results}
@@ -272,7 +274,7 @@ class TestSearchSessionsFTS:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level, max_results=10, scope=ScopeFilter(session_id="nonexistent")
         )
         assert len(results) == 0
@@ -291,7 +293,7 @@ class TestKeywordRankedSignal:
         if detect_fts_support(search_db) != "fts5":
             pytest.skip("requires an fts5 build for bm25 scoring")
 
-        cards, ranked = search_sessions(search_db, "pytest", "fts5", max_results=10)
+        cards, ranked, _degraded = search_sessions(search_db, "pytest", "fts5", max_results=10)
         assert ranked is True
         assert len(cards) >= 2
         assert all(c["score_raw"] is not None for c in cards), "fts5 cards carry a bm25 score_raw"
@@ -304,7 +306,7 @@ class TestKeywordRankedSignal:
         if detect_fts_support(search_db) != "fts5":
             pytest.skip("requires an fts5 build for bm25 scoring")
 
-        cards, ranked = search_sessions(search_db, "pytest", "fts5", max_results=10)
+        cards, ranked, _degraded = search_sessions(search_db, "pytest", "fts5", max_results=10)
         md = format_markdown(cards, "pytest", ranked)
         assert "keyword fallback" not in md, "ranked fts5 path must not print the unranked marker"
 
@@ -312,12 +314,12 @@ class TestKeywordRankedSignal:
         # fts4 orders by recency with no bm25 — no relevance score in this landing,
         # so it is surfaced as unranked. matchinfo ranking for fts4 is a deferred
         # Track A gap (issue #35); only the LIKE rung is unranked by contract.
-        cards, ranked = search_sessions(search_db, "pytest", "fts4", max_results=10)
+        cards, ranked, _degraded = search_sessions(search_db, "pytest", "fts4", max_results=10)
         assert ranked is False
         assert all(c["score_raw"] is None for c in cards)
 
     def test_like_keyword_path_is_unranked(self, search_db):
-        cards, ranked = search_sessions(search_db, "pytest", fts_level=None, max_results=10)
+        cards, ranked, _degraded = search_sessions(search_db, "pytest", fts_level=None, max_results=10)
         assert ranked is False
         assert all(c["score_raw"] is None for c in cards)
 
@@ -326,7 +328,7 @@ class TestSearchSessionsLIKE:
     """Test LIKE fallback when FTS is not available."""
 
     def test_like_search_returns_results(self, search_db):
-        results, _ranked = search_sessions(search_db, "pytest", fts_level=None, max_results=10)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest", fts_level=None, max_results=10)
         assert len(results) >= 2
         uuids = {r["session_uuid"] for r in results}
         assert "sess-alpha-1" in uuids
@@ -334,28 +336,28 @@ class TestSearchSessionsLIKE:
 
     def test_like_multiple_terms_and_logic(self, search_db):
         # LIKE fallback uses AND between terms — only sess-alpha-1 contains both
-        results, _ranked = search_sessions(search_db, "pytest fixtures", fts_level=None, max_results=10)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest fixtures", fts_level=None, max_results=10)
         uuids = {r["session_uuid"] for r in results}
         assert "sess-alpha-1" in uuids  # has both "pytest" and "fixtures"
         assert "sess-alpha-2" not in uuids  # has neither
         assert "sess-beta-1" not in uuids  # has "pytest" but not "fixtures"
 
     def test_like_project_filter(self, search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(projects=["beta"])
         )
         assert all(r["project"] == "beta" for r in results)
 
     def test_like_empty_query(self, search_db):
-        results, _ranked = search_sessions(search_db, "", fts_level=None)
+        results, _ranked, _degraded = search_sessions(search_db, "", fts_level=None)
         assert results == []
 
     def test_like_max_results(self, search_db):
-        results, _ranked = search_sessions(search_db, "pytest", fts_level=None, max_results=1)
+        results, _ranked, _degraded = search_sessions(search_db, "pytest", fts_level=None, max_results=1)
         assert len(results) <= 1
 
     def test_like_session_filter(self, search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(session_id="sess-beta")
         )
         assert len(results) == 1
@@ -444,13 +446,13 @@ class TestFtsSearchFindsFilePath:
             pytest.skip("FTS not available")
 
         # Search for the filename — should match via aggregated_content's __files__ section
-        results, _ranked = search_sessions(file_path_db, "summarizer", fts_level, max_results=10)
+        results, _ranked, _degraded = search_sessions(file_path_db, "summarizer", fts_level, max_results=10)
         uuids = {r["session_uuid"] for r in results}
         assert "sess-file-1" in uuids, "FTS search for 'summarizer' should find the session that edited summarizer.py"
 
     def test_like_search_finds_file_path(self, file_path_db):
         """LIKE fallback also finds sessions by filename in aggregated_content."""
-        results, _ranked = search_sessions(file_path_db, "summarizer", fts_level=None, max_results=10)
+        results, _ranked, _degraded = search_sessions(file_path_db, "summarizer", fts_level=None, max_results=10)
         uuids = {r["session_uuid"] for r in results}
         assert "sess-file-1" in uuids, "LIKE search for 'summarizer' should find the session that edited summarizer.py"
 
@@ -511,14 +513,14 @@ class TestPathFilter:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "database", fts_level, max_results=10, scope=ScopeFilter(path="ui-decomp")
         )
         assert len(results) == 1
         assert results[0]["session_uuid"] == "sess-alpha-2"
 
     def test_search_path_like_fallback(self, search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             search_db, "database", fts_level=None, max_results=10, scope=ScopeFilter(path="ui-decomp")
         )
         assert len(results) == 1
@@ -529,8 +531,8 @@ class TestPathFilter:
         if fts_level not in ("fts5", "fts4"):
             pytest.skip("FTS not available")
 
-        all_pytest, _r1 = search_sessions(search_db, "pytest", fts_level, max_results=10)
-        with_path, _r2 = search_sessions(
+        all_pytest, _r1, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=10)
+        with_path, _r2, _degraded = search_sessions(
             search_db, "pytest", fts_level, max_results=10, scope=ScopeFilter(path="/home/user/beta")
         )
         assert len(with_path) < len(all_pytest)
@@ -609,7 +611,7 @@ class TestDegradation:
             pytest.skip("FTS not available")
 
         with patch("ccrecall.search_conversations.model_available", return_value=False):
-            results, ranked = search_sessions(search_db, "pytest", fts_level, max_results=10)
+            results, ranked, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=10)
         assert len(results) >= 2
         uuids = {r["session_uuid"] for r in results}
         assert "sess-alpha-1" in uuids
@@ -628,7 +630,7 @@ class TestDegradation:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", side_effect=_raise),
         ):
-            results, ranked = search_sessions(search_db, "pytest", fts_level, max_results=10)
+            results, ranked, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=10)
 
         # Should return results via keyword fallback, not raise
         assert isinstance(results, list)
@@ -639,7 +641,7 @@ class TestDegradation:
         fts_level = detect_fts_support(search_db)
 
         with patch("ccrecall.search_conversations.model_available", return_value=False):
-            results, _ranked = search_sessions(search_db, "database", fts_level, max_results=10)
+            results, _ranked, _degraded = search_sessions(search_db, "database", fts_level, max_results=10)
 
         assert isinstance(results, list)
         # Should still return keyword results
@@ -659,7 +661,9 @@ class TestDegradation:
             "ccrecall.search_conversations.embed_text",
             side_effect=_should_not_be_called,
         ):
-            results, _ranked = search_sessions(search_db, "pytest", fts_level, max_results=10, keyword_only=True)
+            results, _ranked, _degraded = search_sessions(
+                search_db, "pytest", fts_level, max_results=10, keyword_only=True
+            )
 
         assert called == [], "embed_text must not be called with keyword_only=True"
         assert len(results) >= 2
@@ -674,7 +678,7 @@ class TestDegradation:
         # search_sessions probes chunk_vec_queryable before embedding — returns False
         # — and falls back to the keyword path without calling embed_text.
         with patch("ccrecall.search_conversations.model_available", return_value=True):
-            results, ranked = search_sessions(search_db, "database", fts_level, max_results=10)
+            results, ranked, _degraded = search_sessions(search_db, "database", fts_level, max_results=10)
 
         assert isinstance(results, list)
         assert len(results) >= 1
@@ -852,7 +856,9 @@ class TestStaleVersionExclusion:
 
         # Confirm keyword path (FTS or LIKE) does surface the stale session
         with patch("ccrecall.search_conversations.model_available", return_value=False):
-            results_kw, _ranked = search_sessions(conn, "stale", fts_level, max_results=10, keyword_only=True)
+            results_kw, _ranked, _degraded = search_sessions(
+                conn, "stale", fts_level, max_results=10, keyword_only=True
+            )
         uuids = {r["session_uuid"] for r in results_kw}
         assert "sess-stale" in uuids, "Stale session must still be reachable via keyword/FTS search"
 
@@ -930,7 +936,7 @@ class TestAdaptiveChunkKnn:
         not _vec_available(),
         reason="sqlite-vec not available",
     )
-    def test_count_query_sqlite_error_returns_empty(self):
+    def test_count_query_sqlite_error_propagates(self):
         conn = make_vec_conn()
         query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
         _seed_retry_candidate(
@@ -952,14 +958,15 @@ class TestAdaptiveChunkKnn:
             exception=sqlite3.OperationalError("count failed"),
         )
 
-        assert execute_chunk_knn(cursor, query_vec, top_k=1) == []
+        with pytest.raises(sqlite3.OperationalError, match="count failed"):
+            execute_chunk_knn(cursor, query_vec, top_k=1)
         conn.close()
 
     @pytest.mark.skipif(
         not _vec_available(),
         reason="sqlite-vec not available",
     )
-    def test_relational_filter_sqlite_error_returns_empty(self):
+    def test_relational_filter_sqlite_error_propagates(self):
         conn = make_vec_conn()
         query_vec = [1.0 / EMBEDDING_DIM**0.5] * EMBEDDING_DIM
         _seed_retry_candidate(
@@ -974,7 +981,8 @@ class TestAdaptiveChunkKnn:
             exception=sqlite3.OperationalError("filter failed"),
         )
 
-        assert execute_chunk_knn(cursor, query_vec, top_k=1) == []
+        with pytest.raises(sqlite3.OperationalError, match="filter failed"):
+            execute_chunk_knn(cursor, query_vec, top_k=1)
         conn.close()
 
     @pytest.mark.skipif(
@@ -1410,7 +1418,7 @@ class TestSearchSessionsFusionScopeRetry:
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
             patch("ccrecall.search_conversations.rrf_scored", wraps=rrf_scored) as fusion_mock,
         ):
-            results, ranked = search_sessions(
+            results, ranked, _degraded = search_sessions(
                 conn, query, fts_level, max_results=1, scope=ScopeFilter(projects=["alpha"])
             )
 
@@ -1474,7 +1482,7 @@ class TestFusionKeywordWeight:
             patch("ccrecall.search_conversations.get_fts_branch_ids", return_value=fts_rows),
             patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
         ):
-            results, ranked = search_sessions(conn, "exact phrase", fts_level, max_results=5)
+            results, ranked, _degraded = search_sessions(conn, "exact phrase", fts_level, max_results=5)
 
         assert ranked is True
         assert results[0]["session_uuid"] == "sess-keyword-target"
@@ -1496,7 +1504,7 @@ class TestFusionKeywordWeight:
             patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
             patch("ccrecall.search_conversations.rrf_scored", wraps=rrf_scored) as fusion_mock,
         ):
-            results, _ranked = search_sessions(conn, "anything", fts_level, max_results=max_results)
+            results, _ranked, _degraded = search_sessions(conn, "anything", fts_level, max_results=max_results)
         conn.close()
         return [r["session_uuid"] for r in results], fusion_mock.call_args.kwargs["weights"]
 
@@ -1691,7 +1699,7 @@ class TestSessionDedup:
                 return_value=[0.5] * EMBEDDING_DIM,
             ),
         ):
-            results, _ranked = search_sessions(conn, "async coroutine", fts_level, max_results=10)
+            results, _ranked, _degraded = search_sessions(conn, "async coroutine", fts_level, max_results=10)
 
         session_uuids = [r["session_uuid"] for r in results]
         assert session_uuids.count("sess-multi-branch") == 1, (
@@ -1731,12 +1739,12 @@ class TestExceptionNarrowing:
     """The vec/FTS degradation paths catch DB errors only (issue #10): a query
     failure falls back gracefully, but a genuine bug propagates."""
 
-    def test_get_vec_chunk_ids_returns_empty_on_db_error(self):
-        """A DB error (chunk_vec table missing) degrades to an empty list, not a crash."""
+    def test_get_vec_chunk_ids_raises_db_error_for_the_caller_to_degrade(self):
+        """A DB error (chunk_vec table missing) reaches the orchestrator, which reports it."""
         conn = sqlite3.connect(":memory:")  # no chunk_vec table → vec query raises sqlite3.Error
         try:
-            result = get_vec_chunk_ids(conn.cursor(), [0.1, 0.2, 0.3, 0.4], top_k=5)
-            assert result == []
+            with pytest.raises(sqlite3.OperationalError):
+                get_vec_chunk_ids(conn.cursor(), [0.1, 0.2, 0.3, 0.4], top_k=5)
         finally:
             conn.close()
 
@@ -1879,7 +1887,7 @@ class TestCardFields:
     def test_keyword_only_flag_ranked_by_rung(self, search_db):
         """--keyword-only: the fts5/BM25 rung is ranked; fts4 + LIKE are not."""
         fts_level = detect_fts_support(search_db)
-        _results, ranked = search_sessions(search_db, "pytest", fts_level, max_results=10, keyword_only=True)
+        _results, ranked, _degraded = search_sessions(search_db, "pytest", fts_level, max_results=10, keyword_only=True)
         assert ranked == (fts_level == "fts5")
 
 
@@ -2272,7 +2280,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(
+            snippets, ranked, _degraded = search_messages(
                 conn, "test query", "fts5", max_results=2, scope=ScopeFilter(projects=["alpha"])
             )
 
@@ -2296,7 +2304,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=10)
+            snippets, ranked, _degraded = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert ranked is True
         # Both chunk hits for the same session must appear (B does NOT roll up to session)
@@ -2320,7 +2328,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, _ranked = search_messages(conn, "test query", "fts5", max_results=10)
+            snippets, _ranked, _degraded = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert snippets, "Expected snippets to be non-empty"
         s = snippets[0]
@@ -2345,7 +2353,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, _ranked = search_messages(conn, "test query", "fts5", max_results=10)
+            snippets, _ranked, _degraded = search_messages(conn, "test query", "fts5", max_results=10)
 
         s0 = next(s for s in snippets if s["exchange_index"] == 0)
         assert s0["user"] == "first exchange user turn", "user field must come from chunks.user_text"
@@ -2354,14 +2362,15 @@ class TestSearchMessages:
         )
         conn.close()
 
-    def test_neither_half_available_returns_ranked_false_empty(self):
-        """No vector table and no keyword index: search_messages returns ([], False)."""
+    def test_neither_half_available_raises_search_unavailable(self):
+        """No vector table and no keyword index: no search ran, which is not "no matches"."""
         conn = sqlite3.connect(":memory:")
-        # No sqlite-vec extension loaded → chunk_vec_queryable returns False
-        with patch("ccrecall.search_conversations.model_available", return_value=True):
-            snippets, ranked = search_messages(conn, "some query", None, max_results=5)
-        assert snippets == []
-        assert ranked is False
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            pytest.raises(SearchUnavailable) as raised,
+        ):
+            search_messages(conn, "some query", None, max_results=5)
+        assert raised.value.reasons == ["no_keyword_index", "no_vector_table"]
         conn.close()
 
     def test_run_messages_vec0_unavailable_runs_keyword_search(self, tmp_path, capsys):
@@ -2379,6 +2388,7 @@ class TestSearchMessages:
         data = json.loads(capsys.readouterr().out)
         assert data["ranked"] is True
         assert [r["session_uuid"] for r in data["results"]] == ["sess-kw"]
+        assert data["caveat"] == "embeddings unavailable — keyword-only results"
 
     @pytest.mark.skipif(
         not _vec_available(),
@@ -2395,7 +2405,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=10)
+            snippets, ranked, _degraded = search_messages(conn, "test query", "fts5", max_results=10)
 
         assert snippets, "Expected non-empty snippets for contract parity check"
         normalized = apply_scores(snippets, ranked)
@@ -2444,7 +2454,7 @@ class TestSearchMessages:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "test query", "fts5", max_results=2)
+            snippets, ranked, _degraded = search_messages(conn, "test query", "fts5", max_results=2)
 
         normalized = apply_scores(snippets, ranked)
         md = format_snippet_markdown(normalized[0])
@@ -2474,7 +2484,7 @@ class TestSearchMessagesKeywordFusion:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(conn, "IntegrityError", "fts5", max_results=3)
+            snippets, ranked, _degraded = search_messages(conn, "IntegrityError", "fts5", max_results=3)
 
         assert ranked is True
         assert "sess-exact" in [s["session_uuid"] for s in snippets]
@@ -2487,7 +2497,7 @@ class TestSearchMessagesKeywordFusion:
         _seed_branch_with_chunk(search_db, "sess-chunk", "the alembic migration failed", "summary")
 
         with patch("ccrecall.search_conversations.model_available", return_value=True):
-            snippets, ranked = search_messages(search_db, "alembic", "fts5", max_results=5)
+            snippets, ranked, _degraded = search_messages(search_db, "alembic", "fts5", max_results=5)
 
         assert ranked is True
         assert [s["session_uuid"] for s in snippets] == ["sess-chunk"]
@@ -2501,11 +2511,70 @@ class TestSearchMessagesKeywordFusion:
         _seed_branch_with_chunk(search_db, "sess-out", "alembic downgrade", "s", project="beta")
 
         with patch("ccrecall.search_conversations.model_available", return_value=False):
-            snippets, _ranked = search_messages(
+            snippets, _ranked, _degraded = search_messages(
                 search_db, "alembic", "fts5", max_results=5, scope=ScopeFilter(projects=["alpha"])
             )
 
         assert [s["session_uuid"] for s in snippets] == ["sess-in"]
+
+
+class TestSearchCouldNotRun:
+    """Callers can tell "couldn't search" from "found nothing" (#299)."""
+
+    def test_run_messages_exits_1_when_no_search_could_run(self, tmp_path, capsys):
+        db_path = _empty_db(tmp_path)
+        with (
+            patch("ccrecall.search_cli.detect_fts_support", return_value=None),
+            patch("ccrecall.search_conversations.model_available", return_value=False),
+            pytest.raises(SystemExit) as exited,
+        ):
+            run_messages(query="anything", output_format="json", db=db_path)
+
+        assert exited.value.code == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        error = json.loads(captured.err)
+        assert error["code"] == "search_unavailable"
+        assert "no_model" in error["error"]
+
+    def test_message_search_knn_error_falls_back_to_keywords_and_says_so(self, search_db):
+        if detect_fts_support(search_db) != "fts5":
+            pytest.skip("FTS5 not available")
+        _seed_branch_with_chunk(search_db, "sess-chunk", "the alembic migration failed", "summary")
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.chunk_vec_queryable", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=[0.1] * EMBEDDING_DIM),
+            patch(
+                "ccrecall.search_conversations.execute_chunk_knn",
+                side_effect=sqlite3.OperationalError("vec0 broke"),
+            ),
+        ):
+            result = search_messages(search_db, "alembic", "fts5", max_results=5)
+
+        assert [s["session_uuid"] for s in result.results] == ["sess-chunk"]
+        assert result.degraded == "knn_error"
+
+    def test_session_search_knn_error_falls_back_to_keywords_and_says_so(self, search_db):
+        """A KNN failure is no longer an empty vector list fused in silently."""
+        fts_level = detect_fts_support(search_db)
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.chunk_vec_queryable", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=[0.1] * EMBEDDING_DIM),
+            patch(
+                "ccrecall.search_conversations.get_vec_chunk_ids",
+                side_effect=sqlite3.OperationalError("vec0 broke"),
+            ),
+        ):
+            result = search_sessions(search_db, "pytest", fts_level, max_results=10)
+
+        assert {"sess-alpha-1", "sess-beta-1"} <= {c["session_uuid"] for c in result.results}
+        assert result.degraded == "knn_error"
+
+    def test_keyword_only_request_is_not_degraded(self, search_db):
+        result = search_sessions(search_db, "pytest", detect_fts_support(search_db), keyword_only=True)
+        assert result.degraded is None
 
 
 class TestFuseExchangeHits:
@@ -2657,9 +2726,9 @@ class TestRecallCaveat:
         c.close()
 
         with (
-            patch("ccrecall.search_cli.search_sessions", return_value=([], False)),
+            patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)),
             patch(
-                "ccrecall.search_cli.compute_caveat",
+                "ccrecall.search_conversations.compute_caveat",
                 return_value="embeddings unavailable — keyword-only results",
             ),
         ):
@@ -2678,8 +2747,8 @@ class TestRecallCaveat:
         c.close()
 
         with (
-            patch("ccrecall.search_cli.search_sessions", return_value=([], False)),
-            patch("ccrecall.search_cli.compute_caveat", return_value=None),
+            patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)),
+            patch("ccrecall.search_conversations.compute_caveat", return_value=None),
         ):
             run(query="test", output_format="json", db=db_path)
 
@@ -2696,9 +2765,9 @@ class TestRecallCaveat:
         c.close()
 
         with (
-            patch("ccrecall.search_cli.search_sessions", return_value=([], False)),
+            patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)),
             patch(
-                "ccrecall.search_cli.compute_caveat",
+                "ccrecall.search_conversations.compute_caveat",
                 return_value="embeddings unavailable — keyword-only results",
             ),
         ):
@@ -2716,8 +2785,8 @@ class TestRecallCaveat:
         c.close()
 
         with (
-            patch("ccrecall.search_cli.search_sessions", return_value=([], False)),
-            patch("ccrecall.search_cli.compute_caveat", return_value=None),
+            patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)),
+            patch("ccrecall.search_conversations.compute_caveat", return_value=None),
         ):
             run(query="test", output_format="markdown", db=db_path)
 
@@ -2764,14 +2833,14 @@ class TestSearchSessionsDateFilters:
     """search_sessions' --before/--after (threaded through scope_filter_clause)."""
 
     def test_before_excludes_later_session(self, dated_search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             dated_search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(before="2025-03-01")
         )
         uuids = {r["session_uuid"] for r in results}
         assert uuids == {"sess-dated-old"}
 
     def test_after_excludes_earlier_session(self, dated_search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             dated_search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(after="2025-03-01")
         )
         uuids = {r["session_uuid"] for r in results}
@@ -2780,7 +2849,7 @@ class TestSearchSessionsDateFilters:
     def test_before_and_after_range_excludes_both(self, dated_search_db):
         # Neither branch's started_at (2025-01-01, 2025-06-01) falls inside
         # this window -- proves the two clauses actually AND together.
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             dated_search_db,
             "pytest",
             fts_level=None,
@@ -2790,7 +2859,7 @@ class TestSearchSessionsDateFilters:
         assert results == []
 
     def test_no_date_filter_returns_both(self, dated_search_db):
-        results, _ranked = search_sessions(dated_search_db, "pytest", fts_level=None, max_results=10)
+        results, _ranked, _degraded = search_sessions(dated_search_db, "pytest", fts_level=None, max_results=10)
         uuids = {r["session_uuid"] for r in results}
         assert uuids == {"sess-dated-old", "sess-dated-new"}
 
@@ -2834,7 +2903,7 @@ class TestSearchMessagesDateFilters:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, ranked = search_messages(
+            snippets, ranked, _degraded = search_messages(
                 conn, "test query", "fts5", max_results=10, scope=ScopeFilter(before="2025-03-01")
             )
 
@@ -2886,7 +2955,7 @@ class TestMaxResultsCap:
         c.commit()
         c.close()
 
-        with patch("ccrecall.search_cli.search_sessions", return_value=([], False)) as mock_search:
+        with patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)) as mock_search:
             run(query="test", max_results=20, db=db_path)
 
         assert mock_search.call_args.kwargs["max_results"] == 20
@@ -2900,7 +2969,7 @@ class TestMaxResultsCap:
         c.commit()
         c.close()
 
-        with patch("ccrecall.search_cli.search_sessions", return_value=([], False)) as mock_search:
+        with patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)) as mock_search:
             run(query="test", max_results=999, db=db_path)
 
         assert mock_search.call_args.kwargs["max_results"] == 20
@@ -2912,7 +2981,7 @@ class TestMaxResultsCap:
         c.commit()
         c.close()
 
-        with patch("ccrecall.search_cli.search_messages", return_value=([], False)) as mock_search:
+        with patch("ccrecall.search_cli.search_messages", return_value=SearchResult([], False, None)) as mock_search:
             run_messages(query="test", max_results=20, db=db_path)
 
         assert mock_search.call_args.kwargs["max_results"] == 20
@@ -2924,7 +2993,7 @@ class TestMaxResultsCap:
         c.commit()
         c.close()
 
-        with patch("ccrecall.search_cli.search_messages", return_value=([], False)) as mock_search:
+        with patch("ccrecall.search_cli.search_messages", return_value=SearchResult([], False, None)) as mock_search:
             run_messages(query="test", max_results=999, db=db_path)
 
         assert mock_search.call_args.kwargs["max_results"] == 20
@@ -2934,7 +3003,7 @@ class TestLeaveOutCurrentSession:
     """The calling Claude Code session is dropped in SQL, before the result cutoff (#287)."""
 
     def test_search_sessions_drops_the_excluded_session_and_still_fills_the_cutoff(self, dated_search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             dated_search_db,
             "pytest",
             fts_level=None,
@@ -2944,7 +3013,7 @@ class TestLeaveOutCurrentSession:
         assert [r["session_uuid"] for r in results] == ["sess-dated-old"]
 
     def test_exclusion_matches_the_whole_uuid_not_a_prefix(self, dated_search_db):
-        results, _ranked = search_sessions(
+        results, _ranked, _degraded = search_sessions(
             dated_search_db, "pytest", fts_level=None, max_results=10, scope=ScopeFilter(exclude_session="sess-dated")
         )
         assert {r["session_uuid"] for r in results} == {"sess-dated-old", "sess-dated-new"}
@@ -2971,7 +3040,7 @@ class TestLeaveOutCurrentSession:
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
         ):
-            snippets, _ranked = search_messages(
+            snippets, _ranked, _degraded = search_messages(
                 conn, "test query", "fts5", max_results=1, scope=ScopeFilter(exclude_session="sess-current")
             )
 
@@ -3012,7 +3081,7 @@ class TestLeaveOutCurrentSession:
     def test_cli_runs_leave_out_the_session_named_by_claude_code(self, entrypoint, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-current")
         db_path = _empty_db(tmp_path)
-        with patch(f"ccrecall.search_cli.{entrypoint}", return_value=([], False)) as searched:
+        with patch(f"ccrecall.search_cli.{entrypoint}", return_value=SearchResult([], False, None)) as searched:
             if entrypoint == "search_sessions":
                 run(query="test", db=db_path)
             else:
@@ -3031,7 +3100,7 @@ class TestLeaveOutCurrentSession:
         if env is not None:
             monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", env)
         db_path = _empty_db(tmp_path)
-        with patch("ccrecall.search_cli.search_sessions", return_value=([], False)) as searched:
+        with patch("ccrecall.search_cli.search_sessions", return_value=SearchResult([], False, None)) as searched:
             run(query="test", db=db_path, **kwargs)
         assert searched.call_args.kwargs["scope"].exclude_session is None
 

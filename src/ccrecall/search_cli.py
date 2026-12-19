@@ -23,7 +23,7 @@ from ccrecall.formatting import (
 )
 from ccrecall.models import LOGGER_NAME
 from ccrecall.schema import detect_fts_support
-from ccrecall.search_conversations import compute_caveat, search_messages, search_sessions
+from ccrecall.search_conversations import SearchUnavailable, results_caveat, search_messages, search_sessions
 from ccrecall.search_query import cli_scope
 
 log = logging.getLogger(LOGGER_NAME)
@@ -72,11 +72,12 @@ def run_messages(
     include_current: bool = False,
     db: Path = DEFAULT_DB_PATH,
 ) -> None:
-    """Search matched exchanges (Entrypoint B — chunk-KNN without rollup).
+    """Search matched exchanges (Entrypoint B — keyword + chunk-KNN fusion without rollup).
 
-    On a vec0-unavailable machine (or any pre-KNN failure) emits a well-formed
-    empty ranked:false envelope and returns normally, so the process exits 0
-    rather than erroring. A missing DB or an unexpected error exits 1.
+    When one half can't run, the other's results carry a caveat naming why. When
+    neither can, no search ran: that exits 1 with a search_unavailable error rather
+    than printing an empty result a caller would read as "no matches". A missing
+    DB or an unexpected error also exits 1.
     """
     max_results = max(1, min(MAX_SEARCH_RESULTS, max_results))
     projects = parse_project_filter(project)
@@ -101,17 +102,30 @@ def run_messages(
     try:
         settings = resolve_db_settings(db)
         with get_connection(settings, load_vec=True) as conn:
-            snippets, ranked = search_messages(
+            snippets, ranked, degraded = search_messages(
                 conn, query=query, fts_level=detect_fts_support(conn), max_results=max_results, scope=scope
             )
+            caveat = results_caveat(conn, degraded)
 
         if output_format == "json":
             json_snippets = [format_snippet_json(s) for s in snippets]
             envelope = build_envelope(query, ranked, json_snippets)
+            envelope["caveat"] = caveat
             print(json.dumps(envelope, indent=2))
         else:
-            print(format_messages_markdown(snippets, query, ranked))
+            md = format_messages_markdown(snippets, query, ranked)
+            if caveat is not None:
+                md += f"\n\n_{caveat}_"
+            print(md)
 
+    except SearchUnavailable as exc:
+        log.exception("message search could not run", extra={"reasons": exc.reasons})
+        emit_error(
+            str(exc),
+            code="search_unavailable",
+            exit_code=1,
+            remediation="Run ccrecall doctor for diagnostics.",
+        )
     except Exception as exc:
         log.exception("message search failed", extra={"query_length": len(query)})
         emit_error(
@@ -174,7 +188,7 @@ def run(
         with get_connection(settings, load_vec=True) as conn:
             fts_level = detect_fts_support(conn)
 
-            cards, ranked = search_sessions(
+            cards, ranked, degraded = search_sessions(
                 conn,
                 query=query,
                 fts_level=fts_level,
@@ -182,7 +196,7 @@ def run(
                 scope=scope,
                 keyword_only=keyword_only,
             )
-            caveat = compute_caveat(conn)
+            caveat = results_caveat(conn, degraded)
 
         if output_format == "json":
             json_cards = [format_card_json(c) for c in cards]
