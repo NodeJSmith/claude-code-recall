@@ -16,13 +16,13 @@ from pathlib import Path
 
 from ccrecall.config import ensure_parent_dir, get_db_path
 from ccrecall.models import BUSY_TIMEOUT_MS, LOGGER_NAME
-from ccrecall.schema import SCHEMA_CORE, SCHEMA_FTS4, SCHEMA_FTS5, detect_fts_support
+from ccrecall.schema import CHUNKS_FTS5_STATEMENTS, SCHEMA_CORE, SCHEMA_FTS4, SCHEMA_FTS5, detect_fts_support
 
 log = logging.getLogger(LOGGER_NAME)
 
 # Current schema version. Bump when adding a migration and wire the new DDL
 # delta into _apply_migrations (see _migrate_to_v1 for the version-1 shape).
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 V7_BRANCH_COLUMNS = {
     "summary_enrichment_json": "TEXT",
@@ -338,6 +338,22 @@ def _migrate_to_v10(conn: sqlite3.Connection) -> None:
                 raise
 
 
+def _migrate_to_v11(conn: sqlite3.Connection) -> None:
+    """Version-11 migration: create the chunks_fts exchange keyword index and fill it.
+
+    Runs inside the version gate, after the v1 chunk purge. The index is
+    external-content, so its delete trigger must never fire for a chunk the index
+    doesn't hold: creating it any earlier would let that purge write deletes for
+    unindexed rows, which corrupts the index. A database without fts5 gets no
+    index, and search-messages runs vector-only there.
+    """
+    if detect_fts_support(conn) != "fts5":
+        return
+    for statement in CHUNKS_FTS5_STATEMENTS:
+        conn.execute(statement)
+    conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+
+
 def _warn_if_schema_ahead(current: int) -> None:
     """Log a WARNING if the database's stored version exceeds this code's SCHEMA_VERSION.
 
@@ -423,6 +439,8 @@ def _apply_migrations(
                     _migrate_to_v9(conn)
                 # The v1/v2 rebuilds recreate branches without these columns.
                 _migrate_to_v10(conn)
+                if current < 11:
+                    _migrate_to_v11(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
             if current < SCHEMA_VERSION:

@@ -728,6 +728,8 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
           UNIQUE (v9 rebuilds projects without it)
       v9: projects.path is not UNIQUE; branches lacks away_summary/away_summary_at
           (v10 adds them)
+      v10: branches has away_summary/away_summary_at; no chunks_fts index (v11 adds
+          it and fills it from existing chunks)
 
     Note: SCHEMA_CORE runs before _apply_migrations in open_connection, using
     CREATE TABLE IF NOT EXISTS — so tables that already exist keep their genuine
@@ -742,7 +744,7 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
     if target_version == 1:
         _seed_v1_db_with_orphan_messages(db_path)
         return
-    if target_version > 9:
+    if target_version > 10:
         raise AssertionError(
             f"_seed_genuine_db has no genuine schema for v{target_version}; add it when SCHEMA_VERSION increases"
         )
@@ -787,7 +789,8 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
         "summary_version INTEGER DEFAULT 0, "
         "embedding_version INTEGER DEFAULT 0, embedding_model TEXT, "
         "summary_version_at_embed INTEGER"
-        f"{branches_v7_cols}, "
+        f"{branches_v7_cols}"
+        f"{', away_summary TEXT, away_summary_at TEXT' if target_version >= 10 else ''}, "
         "UNIQUE(session_id))"
     )
     conn.execute("CREATE INDEX idx_branches_session ON branches(session_id)")
@@ -1605,6 +1608,11 @@ class TestMigrationVersionMatrix:
         assert "projects" in fk_targets, "the v9 rebuild must leave sessions.project_id pointing at projects"
         assert "projects_new" not in fk_targets
 
+        # v11: the exchange keyword index exists and holds every chunk the database had.
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+        indexed = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH 'hello'").fetchone()[0]
+        assert indexed == conn.execute("SELECT COUNT(*) FROM chunks WHERE user_text LIKE '%hello%'").fetchone()[0]
+
     @staticmethod
     def _project_rows(db_path, start_version: int) -> list[tuple]:
         """Read projects rows, asserting a pre-v9 seed really has UNIQUE path."""
@@ -1780,6 +1788,7 @@ class TestSchemaEquivalencePin:
         "branches",
         "branches_fts",
         "chunks",
+        "chunks_fts",
         "import_log",
         "ingestion_check_cache",
         "messages",
@@ -1824,6 +1833,10 @@ class TestSchemaEquivalencePin:
         ],
         "branches_fts": [
             (0, "aggregated_content", "", 0, None, 0),
+        ],
+        "chunks_fts": [
+            (0, "user_text", "", 0, None, 0),
+            (1, "assistant_text", "", 0, None, 0),
         ],
         "chunks": [
             (0, "id", "INTEGER", 0, None, 1),
@@ -2496,3 +2509,51 @@ class TestClaudeConfigDir:
             env={**dict(os.environ), "CLAUDE_CONFIG_DIR": str(tmp_path)},
         )
         assert result.returncode == 0, result.stderr
+
+
+class TestChunksFts:
+    """The chunks_fts exchange keyword index stays in step with the chunks table."""
+
+    @staticmethod
+    def _matches(conn: sqlite3.Connection, term: str) -> list[int]:
+        rows = conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rowid", (term,))
+        return [row[0] for row in rows]
+
+    @staticmethod
+    def _insert_chunk(conn: sqlite3.Connection, user_text: str, assistant_text: str) -> int:
+        conn.execute("INSERT OR IGNORE INTO projects (path, key, name) VALUES ('/p', '-p', 'p')")
+        conn.execute("INSERT OR IGNORE INTO sessions (uuid, project_id) VALUES ('sess-fts', 1)")
+        conn.execute("INSERT OR IGNORE INTO branches (session_id, leaf_uuid) VALUES (1, 'leaf-fts')")
+        cursor = conn.execute(
+            "INSERT INTO chunks (branch_id, exchange_index, content_hash, user_text, assistant_text)"
+            " VALUES (1, 0, 'h', ?, ?)",
+            (user_text, assistant_text),
+        )
+        return cursor.lastrowid
+
+    def test_chunk_rewrite_replaces_its_indexed_text(self, tmp_path):
+        """Delete-and-reinsert (how embed_ops rewrites a chunk) leaves only the new text matchable."""
+        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available in this SQLite build")
+            old_id = self._insert_chunk(conn, "where is IntegrityError raised", "in upsert_project")
+            assert self._matches(conn, "IntegrityError") == [old_id]
+            assert self._matches(conn, "upsert_project") == [old_id], "assistant text is indexed too"
+
+            conn.execute("DELETE FROM chunks WHERE id = ?", (old_id,))
+            new_id = self._insert_chunk(conn, "flock based job lock", "see job_lock.py")
+
+            assert self._matches(conn, "IntegrityError") == []
+            assert self._matches(conn, "flock") == [new_id]
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_in_place_text_edit_is_reindexed(self, tmp_path):
+        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available in this SQLite build")
+            chunk_id = self._insert_chunk(conn, "alembic migration", "")
+            conn.execute("UPDATE chunks SET user_text = 'sqlite migration' WHERE id = ?", (chunk_id,))
+
+            assert self._matches(conn, "alembic") == []
+            assert self._matches(conn, "sqlite") == [chunk_id]
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
