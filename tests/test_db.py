@@ -2562,3 +2562,25 @@ class TestChunksFts:
         assert self._matches(conn, "alembic") == []
         assert self._matches(conn, "sqlite") == [chunk_id]
         conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_failed_fill_leaves_neither_index_nor_triggers(self, conn, tmp_path):
+        """Triggers without a filled index are the corruption case, so a failure rolls both back."""
+        self._insert_chunk(conn, "alembic migration", "")
+
+        class FailingFill(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if "'rebuild'" in sql:
+                    raise sqlite3.OperationalError("disk I/O error")
+                return super().execute(sql, *args)
+
+        failing = sqlite3.connect(tmp_path / "conv.db", factory=FailingFill)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+                ensure_chunks_fts(failing)
+            assert not failing.in_transaction
+        finally:
+            failing.close()
+
+        assert not chunks_fts_exists(conn)
+        triggers = conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'chunks_fts%'")
+        assert triggers.fetchall() == []

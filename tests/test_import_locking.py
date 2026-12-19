@@ -352,6 +352,28 @@ class TestRunRecording:
 
         assert run_history.read_runs(tmp_path / "memory.db") == {}
 
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            (sqlite3.OperationalError("disk I/O error"), "error"),
+            (locked_error(), "database_busy"),
+        ],
+    )
+    def test_failed_keyword_index_build_records_a_partial_import(
+        self, tmp_path, projects_dir, monkeypatch, error, reason
+    ):
+        """A build that keeps failing must show up in doctor, not leave search vector-only in silence."""
+
+        def _fail(_conn):
+            raise error
+
+        monkeypatch.setattr(import_conversations, "ensure_chunks_fts", _fail)
+        with pytest.raises(SystemExit):
+            run(db=tmp_path / "memory.db", projects_dir=projects_dir)
+
+        last = self.last(tmp_path, "import")
+        assert (last["outcome"], last["reason"]) == ("partial", reason)
+
     def test_only_lock_failures_record_partial_database_busy(self, tmp_path, projects_dir, monkeypatch):
         real_import = import_conversations.import_session
 

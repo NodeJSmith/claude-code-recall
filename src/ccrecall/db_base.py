@@ -374,7 +374,10 @@ def ensure_chunks_fts(conn: sqlite3.Connection) -> bool:
         conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
         conn.execute("COMMIT")
     except Exception:
-        conn.execute("ROLLBACK")
+        # SQLite already rolled back after some errors (SQLITE_FULL, SQLITE_IOERR);
+        # a ROLLBACK then would raise and hide the real cause.
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         raise
     return True
 
