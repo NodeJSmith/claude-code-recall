@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.29.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.1...v0.29.0) (2026-12-19)
+
+
+### Features
+
+* search-messages matches exact terms and reports failed searches ([#300](https://github.com/NodeJSmith/claude-code-recall/issues/300)) ([e1766ef](https://github.com/NodeJSmith/claude-code-recall/commit/e1766efaae1296ef325736f71cfb9fe4f17bad74))
+
+
+### Bug Fixes
+
+* **deps:** update dependency claude-agent-sdk to v0.2.194 ([#295](https://github.com/NodeJSmith/claude-code-recall/issues/295)) ([e701367](https://github.com/NodeJSmith/claude-code-recall/commit/e7013674e15eb30016f7ee20b82d01c7c745e8a9))
+* **deps:** update dependency claude-agent-sdk to v0.2.195 ([#298](https://github.com/NodeJSmith/claude-code-recall/issues/298)) ([511b3f1](https://github.com/NodeJSmith/claude-code-recall/commit/511b3f14bd04b5c25f030ace908e329ca7beae12))
+* **deps:** update dependency fastembed to v0.10.0 ([#296](https://github.com/NodeJSmith/claude-code-recall/issues/296)) ([e3f0aab](https://github.com/NodeJSmith/claude-code-recall/commit/e3f0aab69a85e59496e48f5604fe2d5cf3a65ca1))
+
 ## [0.28.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.0...v0.28.1) (2026-12-18)
 
 ### You Can Now Delete
