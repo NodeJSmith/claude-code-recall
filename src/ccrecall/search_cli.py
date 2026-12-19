@@ -119,7 +119,7 @@ def run_messages(
             print(md)
 
     except SearchUnavailable as exc:
-        log.exception("message search could not run", extra={"reasons": exc.reasons})
+        log.warning("message search could not run", extra={"reasons": exc.reasons})
         emit_error(
             str(exc),
             code="search_unavailable",

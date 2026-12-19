@@ -24,7 +24,7 @@ from ccrecall.config import (
 )
 from ccrecall.config import JOB_KEY_IMPORT as JOB_KEY
 from ccrecall.db import DEFAULT_PROJECTS_DIR, get_connection
-from ccrecall.db_base import is_database_locked
+from ccrecall.db_base import ensure_chunks_fts, is_database_locked
 from ccrecall.db_vec import TRIGGER_CHUNKS_VEC_AD, vec_available
 from ccrecall.file_hashing import transcript_file_hash
 from ccrecall.formatting import extract_project_name, normalize_project_key
@@ -580,6 +580,27 @@ def _run(
         )
 
 
+def build_chunks_fts(conn: sqlite3.Connection, logger: logging.Logger) -> None:
+    """Build the exchange keyword index if it's missing; a failure leaves it for the next import.
+
+    search-messages runs vector-only until the index exists, so a failed build costs
+    keyword matching for a while, not the import.
+    """
+    try:
+        built = ensure_chunks_fts(conn)
+    except sqlite3.OperationalError as exc:
+        if not is_database_locked(exc):
+            logger.exception("building the exchange keyword index failed")
+        else:
+            logger.warning("exchange keyword index build skipped: database busy; the next import retries")
+        return
+    except sqlite3.Error:
+        logger.exception("building the exchange keyword index failed")
+        return
+    if built:
+        logger.info("built the exchange keyword index (chunks_fts)")
+
+
 def import_locked(
     settings: dict,
     logger: logging.Logger,
@@ -618,6 +639,7 @@ def import_locked(
             with get_connection(settings, load_vec=True) as conn:
                 t_conn = time.monotonic()
                 logger.debug("connection opened in %.2fs", t_conn - t_start)
+                build_chunks_fts(conn, logger)
 
                 libc = try_load_libc()
                 t_gc_total = 0.0

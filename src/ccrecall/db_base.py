@@ -22,7 +22,7 @@ log = logging.getLogger(LOGGER_NAME)
 
 # Current schema version. Bump when adding a migration and wire the new DDL
 # delta into _apply_migrations (see _migrate_to_v1 for the version-1 shape).
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 10
 
 V7_BRANCH_COLUMNS = {
     "summary_enrichment_json": "TEXT",
@@ -338,20 +338,45 @@ def _migrate_to_v10(conn: sqlite3.Connection) -> None:
                 raise
 
 
-def _migrate_to_v11(conn: sqlite3.Connection) -> None:
-    """Version-11 migration: create the chunks_fts exchange keyword index and fill it.
+def chunks_fts_exists(conn: sqlite3.Connection) -> bool:
+    """Whether the exchange keyword index (chunks_fts) has been built in this database."""
+    return (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'").fetchone() is not None
+    )
 
-    Runs inside the version gate, after the v1 chunk purge. The index is
-    external-content, so its delete trigger must never fire for a chunk the index
-    doesn't hold: creating it any earlier would let that purge write deletes for
-    unindexed rows, which corrupts the index. A database without fts5 gets no
-    index, and search-messages runs vector-only there.
+
+def chunks_fts_missing(conn: sqlite3.Connection) -> bool:
+    """Whether this SQLite has fts5 but the database has no exchange keyword index yet."""
+    return detect_fts_support(conn) == "fts5" and not chunks_fts_exists(conn)
+
+
+def ensure_chunks_fts(conn: sqlite3.Connection) -> bool:
+    """Build the exchange keyword index (chunks_fts) from existing chunks if it's missing.
+
+    Returns True when it built the index. Filling it takes seconds on a large history
+    and holds the write lock throughout, longer than other connections' busy_timeout,
+    so only the background import calls this, never a hook or open_connection.
+
+    The create and the fill share one write transaction. The index is external-content,
+    and its delete trigger corrupts it when it fires for a chunk the index doesn't hold;
+    in one transaction no chunk can be deleted between the trigger going in and the
+    index holding every chunk. The caller must have no transaction open.
     """
-    if detect_fts_support(conn) != "fts5":
-        return
-    for statement in CHUNKS_FTS5_STATEMENTS:
-        conn.execute(statement)
-    conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+    if not chunks_fts_missing(conn):
+        return False
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if chunks_fts_exists(conn):  # another process built it while this one waited for the lock
+            conn.execute("COMMIT")
+            return False
+        for statement in CHUNKS_FTS5_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return True
 
 
 def _warn_if_schema_ahead(current: int) -> None:
@@ -439,8 +464,6 @@ def _apply_migrations(
                     _migrate_to_v9(conn)
                 # The v1/v2 rebuilds recreate branches without these columns.
                 _migrate_to_v10(conn)
-                if current < 11:
-                    _migrate_to_v11(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
             if current < SCHEMA_VERSION:

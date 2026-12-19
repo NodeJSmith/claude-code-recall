@@ -11,8 +11,9 @@ import pytest
 import sqlite_vec
 from conftest import make_vec_conn
 
-from ccrecall import search_conversations, search_vector
+from ccrecall import search_vector
 from ccrecall.db import get_connection
+from ccrecall.db_base import ensure_chunks_fts
 from ccrecall.db_vec import (
     upsert_chunk_vec,
     vec_available,
@@ -20,7 +21,7 @@ from ccrecall.db_vec import (
 )
 from ccrecall.embeddings import EMBEDDING_DIM, EMBEDDING_MODEL, EMBEDDING_VERSION
 from ccrecall.formatting import apply_scores, format_snippet_json, format_snippet_markdown
-from ccrecall.fusion import rrf_scored
+from ccrecall.fusion import FTS_FUSION_WEIGHT, keep_in_top, rrf_scored
 from ccrecall.recent_chats import get_recent_sessions
 from ccrecall.schema import SCHEMA, SCHEMA_CORE, detect_fts_support
 from ccrecall.search_cli import MAX_SEARCH_RESULTS, format_markdown, run, run_messages
@@ -30,7 +31,6 @@ from ccrecall.search_conversations import (
     SearchUnavailable,
     compute_caveat,
     fuse_exchange_hits,
-    keep_in_top,
     search_messages,
     search_sessions,
 )
@@ -1416,7 +1416,7 @@ class TestSearchSessionsFusionScopeRetry:
         with (
             patch("ccrecall.search_conversations.model_available", return_value=True),
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
-            patch("ccrecall.search_conversations.rrf_scored", wraps=rrf_scored) as fusion_mock,
+            patch("ccrecall.fusion.rrf_scored", wraps=rrf_scored) as fusion_mock,
         ):
             results, ranked, _degraded = search_sessions(
                 conn, query, fts_level, max_results=1, scope=ScopeFilter(projects=["alpha"])
@@ -1502,7 +1502,7 @@ class TestFusionKeywordWeight:
             patch("ccrecall.search_conversations.embed_text", return_value=query_vec),
             patch("ccrecall.search_conversations.get_fts_branch_ids", return_value=fts_rows),
             patch("ccrecall.search_conversations.get_vec_chunk_ids", return_value=vec_rows),
-            patch("ccrecall.search_conversations.rrf_scored", wraps=rrf_scored) as fusion_mock,
+            patch("ccrecall.fusion.rrf_scored", wraps=rrf_scored) as fusion_mock,
         ):
             results, _ranked, _degraded = search_sessions(conn, "anything", fts_level, max_results=max_results)
         conn.close()
@@ -1520,7 +1520,7 @@ class TestFusionKeywordWeight:
         others = [f"sess-both-{idx:02}" for idx in range(19)]
         uuids, weights = self._search_with_lists("fts5", ["sess-keyword-top", *others], others)
 
-        assert weights == [search_conversations.FTS_FUSION_WEIGHT, 1.0]
+        assert weights == [FTS_FUSION_WEIGHT, 1.0]
         assert uuids == [*others[:4], "sess-keyword-top"]
 
     @pytest.mark.skipif(
@@ -2378,6 +2378,7 @@ class TestSearchMessages:
         db_path = tmp_path / "test.db"
         with get_connection(settings={"db_path": str(db_path)}) as conn:
             _seed_branch_with_chunk(conn, "sess-kw", "the alembic migration failed", "summary")
+            ensure_chunks_fts(conn)
 
         with (
             patch("ccrecall.search_conversations.model_available", return_value=True),
@@ -2535,7 +2536,7 @@ class TestSearchCouldNotRun:
         assert captured.out == ""
         error = json.loads(captured.err)
         assert error["code"] == "search_unavailable"
-        assert "no_model" in error["error"]
+        assert "embedding model unavailable" in error["error"]
 
     def test_message_search_knn_error_falls_back_to_keywords_and_says_so(self, search_db):
         if detect_fts_support(search_db) != "fts5":
@@ -2575,6 +2576,27 @@ class TestSearchCouldNotRun:
     def test_keyword_only_request_is_not_degraded(self, search_db):
         result = search_sessions(search_db, "pytest", detect_fts_support(search_db), keyword_only=True)
         assert result.degraded is None
+
+
+class TestKeywordIndexNotBuiltYet:
+    def test_vector_only_with_caveat_until_the_import_builds_the_index(self, tmp_path, capsys):
+        """Before the background import builds chunks_fts, search-messages runs vector-only and says so."""
+        db_path = tmp_path / "test.db"
+        with get_connection(settings={"db_path": str(db_path)}) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available")
+            _seed_branch_with_chunk(conn, "sess-kw", "the alembic migration failed", "summary")
+
+        with (
+            patch("ccrecall.search_conversations.model_available", return_value=True),
+            patch("ccrecall.search_conversations.chunk_vec_queryable", return_value=True),
+            patch("ccrecall.search_conversations.embed_text", return_value=[0.1] * EMBEDDING_DIM),
+            patch("ccrecall.search_conversations.execute_chunk_knn", return_value=[]),
+        ):
+            run_messages(query="alembic", output_format="json", db=db_path)
+
+        data = json.loads(capsys.readouterr().out)
+        assert data["caveat"] == "keyword index not built yet or unavailable — vector-only results"
 
 
 class TestFuseExchangeHits:

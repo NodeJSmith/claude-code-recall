@@ -27,12 +27,14 @@ from conftest import (
 )
 
 from ccrecall import config, job_lock, run_history
+from ccrecall.db import get_connection
+from ccrecall.db_base import ensure_chunks_fts
 from ccrecall.embeddings import EMBEDDING_DIM, EMBEDDING_VERSION
 from ccrecall.health import REASON_MODEL_UNAVAILABLE, REASON_VEC_UNAVAILABLE
 from ccrecall.hooks import backfill_summaries, memory_setup, memory_sync, sync_current, warm_model
 from ccrecall.hooks.sync_current import sync_session, validate_session_id
 from ccrecall.recent_chats import run as recent_chats_run
-from ccrecall.schema import SCHEMA
+from ccrecall.schema import SCHEMA, detect_fts_support
 from ccrecall.search_cli import run as search_conversations_run
 from ccrecall.summarizer import SUMMARY_VERSION
 
@@ -569,6 +571,19 @@ class TestNeedsCheckDbError:
             result = target_fn(None, MagicMock())
 
         assert result is False
+
+
+class TestNeedsReimportForKeywordIndex:
+    def test_missing_exchange_keyword_index_spawns_the_import_until_it_is_built(self, tmp_path):
+        settings = {"db_path": str(tmp_path / "conv.db")}
+        with get_connection(settings) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available")
+
+        assert memory_setup._needs_reimport(settings, MagicMock()) is True
+        with get_connection(settings) as conn:
+            ensure_chunks_fts(conn)
+        assert memory_setup._needs_reimport(settings, MagicMock()) is False
 
 
 class TestMemorySyncTempCleanup:

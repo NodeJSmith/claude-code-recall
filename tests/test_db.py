@@ -26,7 +26,7 @@ from ccrecall.config import (
     log_hook_exception,
 )
 from ccrecall.db import SCHEMA_VERSION, get_connection
-from ccrecall.db_base import describe_schema_ahead
+from ccrecall.db_base import chunks_fts_exists, chunks_fts_missing, describe_schema_ahead, ensure_chunks_fts
 from ccrecall.db_vec import fetch_branch_messages, vec_available
 from ccrecall.embeddings import EMBEDDING_DIM, EMBEDDING_MODEL, EMBEDDING_VERSION
 from ccrecall.schema import SCHEMA, SCHEMA_CORE, SCHEMA_FTS5, detect_fts_support
@@ -728,8 +728,6 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
           UNIQUE (v9 rebuilds projects without it)
       v9: projects.path is not UNIQUE; branches lacks away_summary/away_summary_at
           (v10 adds them)
-      v10: branches has away_summary/away_summary_at; no chunks_fts index (v11 adds
-          it and fills it from existing chunks)
 
     Note: SCHEMA_CORE runs before _apply_migrations in open_connection, using
     CREATE TABLE IF NOT EXISTS — so tables that already exist keep their genuine
@@ -744,7 +742,7 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
     if target_version == 1:
         _seed_v1_db_with_orphan_messages(db_path)
         return
-    if target_version > 10:
+    if target_version > 9:
         raise AssertionError(
             f"_seed_genuine_db has no genuine schema for v{target_version}; add it when SCHEMA_VERSION increases"
         )
@@ -789,8 +787,7 @@ def _seed_genuine_db(db_path, target_version: int) -> None:
         "summary_version INTEGER DEFAULT 0, "
         "embedding_version INTEGER DEFAULT 0, embedding_model TEXT, "
         "summary_version_at_embed INTEGER"
-        f"{branches_v7_cols}"
-        f"{', away_summary TEXT, away_summary_at TEXT' if target_version >= 10 else ''}, "
+        f"{branches_v7_cols}, "
         "UNIQUE(session_id))"
     )
     conn.execute("CREATE INDEX idx_branches_session ON branches(session_id)")
@@ -1608,11 +1605,6 @@ class TestMigrationVersionMatrix:
         assert "projects" in fk_targets, "the v9 rebuild must leave sessions.project_id pointing at projects"
         assert "projects_new" not in fk_targets
 
-        # v11: the exchange keyword index exists and holds every chunk the database had.
-        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
-        indexed = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH 'hello'").fetchone()[0]
-        assert indexed == conn.execute("SELECT COUNT(*) FROM chunks WHERE user_text LIKE '%hello%'").fetchone()[0]
-
     @staticmethod
     def _project_rows(db_path, start_version: int) -> list[tuple]:
         """Read projects rows, asserting a pre-v9 seed really has UNIQUE path."""
@@ -1788,7 +1780,6 @@ class TestSchemaEquivalencePin:
         "branches",
         "branches_fts",
         "chunks",
-        "chunks_fts",
         "import_log",
         "ingestion_check_cache",
         "messages",
@@ -1833,10 +1824,6 @@ class TestSchemaEquivalencePin:
         ],
         "branches_fts": [
             (0, "aggregated_content", "", 0, None, 0),
-        ],
-        "chunks_fts": [
-            (0, "user_text", "", 0, None, 0),
-            (1, "assistant_text", "", 0, None, 0),
         ],
         "chunks": [
             (0, "id", "INTEGER", 0, None, 1),
@@ -2512,7 +2499,7 @@ class TestClaudeConfigDir:
 
 
 class TestChunksFts:
-    """The chunks_fts exchange keyword index stays in step with the chunks table."""
+    """The chunks_fts exchange keyword index: built by ensure_chunks_fts, then kept in step by triggers."""
 
     @staticmethod
     def _matches(conn: sqlite3.Connection, term: str) -> list[int]:
@@ -2520,40 +2507,58 @@ class TestChunksFts:
         return [row[0] for row in rows]
 
     @staticmethod
-    def _insert_chunk(conn: sqlite3.Connection, user_text: str, assistant_text: str) -> int:
+    def _insert_chunk(conn: sqlite3.Connection, user_text: str, assistant_text: str, index: int = 0) -> int:
         conn.execute("INSERT OR IGNORE INTO projects (path, key, name) VALUES ('/p', '-p', 'p')")
         conn.execute("INSERT OR IGNORE INTO sessions (uuid, project_id) VALUES ('sess-fts', 1)")
         conn.execute("INSERT OR IGNORE INTO branches (session_id, leaf_uuid) VALUES (1, 'leaf-fts')")
         cursor = conn.execute(
             "INSERT INTO chunks (branch_id, exchange_index, content_hash, user_text, assistant_text)"
-            " VALUES (1, 0, 'h', ?, ?)",
-            (user_text, assistant_text),
+            " VALUES (1, ?, 'h', ?, ?)",
+            (index, user_text, assistant_text),
         )
+        conn.commit()
         return cursor.lastrowid
 
-    def test_chunk_rewrite_replaces_its_indexed_text(self, tmp_path):
+    @pytest.fixture
+    def conn(self, tmp_path):
+        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
+            if detect_fts_support(conn) != "fts5":
+                pytest.skip("FTS5 not available in this SQLite build")
+            yield conn
+
+    def test_connection_alone_does_not_build_the_index(self, conn):
+        """Filling the index is slow, so opening a connection (as every hook does) never does it."""
+        assert chunks_fts_missing(conn)
+        assert not chunks_fts_exists(conn)
+
+    def test_ensure_fills_the_index_from_existing_chunks_once(self, conn):
+        first = self._insert_chunk(conn, "where is IntegrityError raised", "in upsert_project", index=0)
+        second = self._insert_chunk(conn, "flock based job lock", "see job_lock.py", index=1)
+
+        assert ensure_chunks_fts(conn) is True
+        assert ensure_chunks_fts(conn) is False
+        assert not chunks_fts_missing(conn)
+        assert self._matches(conn, "IntegrityError") == [first]
+        assert self._matches(conn, "upsert_project") == [first], "assistant text is indexed too"
+        assert self._matches(conn, "flock") == [second]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+
+    def test_chunk_rewrite_replaces_its_indexed_text(self, conn):
         """Delete-and-reinsert (how embed_ops rewrites a chunk) leaves only the new text matchable."""
-        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
-            if detect_fts_support(conn) != "fts5":
-                pytest.skip("FTS5 not available in this SQLite build")
-            old_id = self._insert_chunk(conn, "where is IntegrityError raised", "in upsert_project")
-            assert self._matches(conn, "IntegrityError") == [old_id]
-            assert self._matches(conn, "upsert_project") == [old_id], "assistant text is indexed too"
+        ensure_chunks_fts(conn)
+        old_id = self._insert_chunk(conn, "where is IntegrityError raised", "")
+        conn.execute("DELETE FROM chunks WHERE id = ?", (old_id,))
+        new_id = self._insert_chunk(conn, "flock based job lock", "")
 
-            conn.execute("DELETE FROM chunks WHERE id = ?", (old_id,))
-            new_id = self._insert_chunk(conn, "flock based job lock", "see job_lock.py")
+        assert self._matches(conn, "IntegrityError") == []
+        assert self._matches(conn, "flock") == [new_id]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
 
-            assert self._matches(conn, "IntegrityError") == []
-            assert self._matches(conn, "flock") == [new_id]
-            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+    def test_in_place_text_edit_is_reindexed(self, conn):
+        ensure_chunks_fts(conn)
+        chunk_id = self._insert_chunk(conn, "alembic migration", "")
+        conn.execute("UPDATE chunks SET user_text = 'sqlite migration' WHERE id = ?", (chunk_id,))
 
-    def test_in_place_text_edit_is_reindexed(self, tmp_path):
-        with get_connection(settings={"db_path": str(tmp_path / "conv.db")}) as conn:
-            if detect_fts_support(conn) != "fts5":
-                pytest.skip("FTS5 not available in this SQLite build")
-            chunk_id = self._insert_chunk(conn, "alembic migration", "")
-            conn.execute("UPDATE chunks SET user_text = 'sqlite migration' WHERE id = ?", (chunk_id,))
-
-            assert self._matches(conn, "alembic") == []
-            assert self._matches(conn, "sqlite") == [chunk_id]
-            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+        assert self._matches(conn, "alembic") == []
+        assert self._matches(conn, "sqlite") == [chunk_id]
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")

@@ -19,7 +19,7 @@ Answer the user's question from past Claude Code sessions, and say where the ans
 ## Commands
 
 - `ccrecall search "<query>"` returns ranked session cards. Each card has a score, project, branch, date, topic, counts, and a handle. Ranking fuses keyword matches with semantic similarity.
-- `ccrecall search-messages "<query>"` returns matched exchanges: short user and assistant excerpts, with the session handle and exchange index. Like `search`, it fuses exact keyword matches with semantic similarity, so identifiers, error strings and issue numbers find their exchange. An empty result means nothing matched; when no search could run it exits 1 with a `search_unavailable` error instead.
+- `ccrecall search-messages "<query>"` returns matched exchanges: short user and assistant excerpts, with the session handle and exchange index. Like `search`, it fuses exact keyword matches with semantic similarity, so identifiers, error strings and issue numbers find their exchange. It only covers exchanges that have been embedded, so when it finds nothing, `search` (which covers every imported session) may still find the session. When no search could run it exits 1 with a `search_unavailable` error.
 - `ccrecall recent` prints the newest sessions with their conversation.
 - `ccrecall recent --session <handle>` prints a session found by either search in full, from the database. `ccrecall tail <handle>` prints only its ending: the last instruction, last events, and any question it left unanswered. It reads the transcript file, so it fails for a session whose transcript has been deleted.
 

@@ -42,7 +42,7 @@ from ccrecall.db_vec import chunk_vec_queryable
 from ccrecall.embeddings import model_available
 from ccrecall.parsing import parse_jsonl_file
 from ccrecall.schema import detect_fts_support
-from ccrecall.search_conversations import search_messages, search_sessions
+from ccrecall.search_conversations import SearchUnavailable, search_messages, search_sessions
 from ccrecall.search_query import ScopeFilter, session_to_leave_out
 from ccrecall.tail_pending import tool_use_blocks, typed_instruction
 
@@ -280,7 +280,10 @@ def rank_sessions(conn, fts_level: str | None, q: dict, scope: ScopeFilter) -> l
             keyword_only=q.get("keyword_only", False),
         ).results
         return [c["session_uuid"] for c in cards]
-    snippets = search_messages(conn, q["query"], fts_level, max_results=MESSAGE_FETCH, scope=scope).results
+    try:
+        snippets = search_messages(conn, q["query"], fts_level, max_results=MESSAGE_FETCH, scope=scope).results
+    except SearchUnavailable:
+        return []
     return list(dict.fromkeys(s["session_uuid"] for s in snippets))
 
 
