@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.29.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.29.0...v0.29.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update dependency claude-agent-sdk to v0.2.198 ([#301](https://github.com/NodeJSmith/claude-code-recall/issues/301)) ([67cfafc](https://github.com/NodeJSmith/claude-code-recall/commit/67cfafc4941d8ce786e37867a9e8fc82563a70c4))
+* **deps:** update dependency claude-agent-sdk to v0.2.199 ([#304](https://github.com/NodeJSmith/claude-code-recall/issues/304)) ([280ab7e](https://github.com/NodeJSmith/claude-code-recall/commit/280ab7ecb97ee568f2cb2fefb4e08a2077e81c72))
+* **deps:** update dependency whenever to v0.11.1 ([#305](https://github.com/NodeJSmith/claude-code-recall/issues/305)) ([79a75aa](https://github.com/NodeJSmith/claude-code-recall/commit/79a75aa9e5190ace3812a72560a5cab7f24c7cd9))
+
 ## [0.29.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.1...v0.29.0) (2026-12-19)
 
 ### You Can Now Delete
