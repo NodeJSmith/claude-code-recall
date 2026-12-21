@@ -44,7 +44,7 @@ hooks = [
 # which would rewrite examples in design docs that are records, not code.
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.17.7"
+rev = "v0.17.8"
 hooks = [
     { id = "ruff-check", args = ["--fix"], types_or = ["python", "pyi"] },
     { id = "ruff-format", types_or = ["python", "pyi"] },
