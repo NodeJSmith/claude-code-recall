@@ -8,3 +8,7 @@ _.python.venv = { path = ".venv" }
 
 [tasks.install]
 run = "uv sync"
+
+[tasks."worktree:setup"]
+description = "Set up a new worktree (Python venv); the autofix pipeline runs it in each worktree it creates"
+run = "uv sync --locked"
