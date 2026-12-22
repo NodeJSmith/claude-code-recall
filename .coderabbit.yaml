@@ -3,6 +3,12 @@
 inheritance: true
 
 reviews:
+  # Reviews are requested per PR with `@coderabbitai review` when the change is worth one (CLAUDE.md,
+  # "CodeRabbit Reviews"), so routine PRs don't spend the review rate limit every repo shares.
+  auto_review:
+    enabled: false
+    # a requested review covers the push it was asked on; later pushes wait for another request
+    auto_incremental_review: false
   # The PR body becomes the squash commit body, and a BREAKING CHANGE footer runs to its end,
   # so a summary appended to the description would land in the commit and any generated changelog.
   high_level_summary_in_walkthrough: true

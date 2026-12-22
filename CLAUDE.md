@@ -91,3 +91,15 @@ uv run python scripts/recall_bench.py run --compare <earlier run json>   # hit@k
 ## Gotchas
 
 - **Windows is explicitly not supported** (README: "Supported platforms: Linux (including WSL2) and macOS. Windows is not supported."). Don't design around cross-platform (POSIX + Windows) concerns — e.g. a `fcntl.flock`-based lock is a complete fix, not a partial one requiring a `msvcrt` fallback. `pyproject.toml`'s classifiers list Linux/macOS only. `hooks/subprocess_utils.py`'s `sys.platform == "win32"` branch predates this policy and shouldn't be read as evidence of Windows support.
+
+## CodeRabbit Reviews
+
+CodeRabbit doesn't review PRs here on its own (`.coderabbit.yaml`): its rate limit is shared with every other repo. After opening a PR, comment `@coderabbitai review` on it when the change is worth a second reviewer:
+
+- a migration, or anything that writes, repairs or deletes rows in the conversations database
+- the import, sync or job-lock code, where a race loses history silently
+- the hook entry points and what they print
+- anything that decides what leaves the machine (`exclude_projects`, recaps)
+- a diff over about 200 lines of non-test code
+
+Skip it for docs, dependency updates, test-only changes, and a small fix with a test that pins it. A request reviews the current push only, so ask again after pushing fixes if they need a second look.

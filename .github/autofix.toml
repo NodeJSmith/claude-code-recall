@@ -1,0 +1,38 @@
+# The autofix pipeline's recipe for this repo, read from the default branch at the start of each
+# run (Dotfiles packages/autofix/src/autofix/recipe.py). An edit takes effect once it merges, and
+# the review job parks any autofix PR that changes this file.
+#
+# fix works the size:small issues into PRs, and review takes those PRs through CI and any CodeRabbit
+# feedback to merge. There are no new-code gates here, and scan isn't on, so there is no [scan].
+schema_version = 2
+
+[review]
+# Workflow `name:` values whose failures get CI triage (rerun or park) instead of a review session.
+test_workflows = ["Tests"]
+checks = """
+**Before committing.** Run the test files covering what you changed (`uv run pytest <files>`) and `prek run --all-files --stage pre-push` (pyright, house-lint, typos, secrets).
+
+**User data.** Never run `ccrecall` commands or hooks against the real `~/.ccrecall/` database or `~/.claude/projects/`. Tests use temporary ones.
+"""
+
+[fix]
+checks = """
+**User data.** Never run `ccrecall` commands or hooks against the real `~/.ccrecall/` database or `~/.claude/projects/`: another version's migration would rewrite live history. Reproduce with a temporary database and fixture transcripts, as the tests do.
+
+**Public surface.** The CLI's flags, output and exit codes, the `--json` shapes, the hook entry points and the conversations database are public contracts. A schema change (a new column, a `PRAGMA user_version` bump, anything in `db_base.py`'s migrations) is a `NEEDS_HUMAN` bail, as is a change that needs one of CLAUDE.md's "Four invariants to preserve" relaxed.
+
+**Search and ranking.** A change to what search returns or how it ranks needs the `recall_bench` comparison, whose cases are private and live outside the repo. That's a `NEEDS_HUMAN` bail.
+
+**Tests, lint and types.** `uv run pytest <files>` while working, then `uv run pytest` once (about 3 minutes). Lint and types: `prek run --all-files`, then `prek run --all-files --stage pre-push`. There are no new-code gates.
+
+**Release notes.** Don't edit `CHANGELOG.md` or any version: release-please writes them from the PR title. `.claude/rules/changelog-quality.md` says what a good title is.
+"""
+ship_checks = """
+**Why CI covers the rest.** `.github/workflows/tests.yml` runs the full suite on every supported Python, so run only the test files that cover the change: `uv run pytest <files>`.
+
+**Lint and type checks.** `prek run --all-files`, then `prek run --all-files --stage pre-push`.
+
+**Repairs the repair pass may make**, besides a formatter or a lint rule's `--fix`: none.
+
+**After opening the PR.** CodeRabbit doesn't review PRs here unless asked. If CLAUDE.md's "CodeRabbit Reviews" section says this change is worth a review, comment `@coderabbitai review` on the PR (`gh pr comment <number> --body "@coderabbitai review"`). Otherwise leave it.
+"""
