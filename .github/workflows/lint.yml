@@ -61,7 +61,9 @@ jobs:
               # not shipped, so a CVE in them is not a supply-chain risk for users.
               run: |
                   uv export --frozen --no-hashes --no-emit-project --no-group dev > requirements.txt
-                  uvx pip-audit@2.10.0 -r requirements.txt
+                  # CVE-2026-137940 (ImageMath crash, Pillow <= 13.0.0) has no fixed release yet.
+                  # Remove this flag once Pillow ships one and uv.lock has it.
+                  uvx pip-audit@2.10.0 -r requirements.txt --ignore-vuln CVE-2026-137940
 
     # The one required lint check: branch protection requires this aggregate rather than each
     # job, so adding or renaming a lint job never needs a ruleset change.
