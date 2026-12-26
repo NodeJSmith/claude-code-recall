@@ -1,5 +1,5 @@
 [tools]
-prek = "0.6.1"
+prek = "0.6.2"
 python = "3.14.11"
 uv = "latest"
 
