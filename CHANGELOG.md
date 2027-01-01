@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.1](https://github.com/NodeJSmith/claude-code-recall/compare/v0.29.0...v0.29.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency claude-agent-sdk to v0.2.198 ([#301](https://github.com/NodeJSmith/claude-code-recall/issues/301)) ([67cfafc](https://github.com/NodeJSmith/claude-code-recall/commit/67cfafc4941d8ce786e37867a9e8fc82563a70c4))
+* **deps:** update dependency claude-agent-sdk to v0.2.199 ([#304](https://github.com/NodeJSmith/claude-code-recall/issues/304)) ([280ab7e](https://github.com/NodeJSmith/claude-code-recall/commit/280ab7ecb97ee568f2cb2fefb4e08a2077e81c72))
+* **deps:** update dependency claude-agent-sdk to v0.2.200 ([#306](https://github.com/NodeJSmith/claude-code-recall/issues/306)) ([aeb26e6](https://github.com/NodeJSmith/claude-code-recall/commit/aeb26e6dec25d0ca2185100d05089de9e468e675))
+* **deps:** update dependency claude-agent-sdk to v0.2.205 ([#311](https://github.com/NodeJSmith/claude-code-recall/issues/311)) ([d9a3c2a](https://github.com/NodeJSmith/claude-code-recall/commit/d9a3c2ad87e439993daedbd0074294afc0781631))
+* **deps:** update dependency numpy to v2.6.0 ([#313](https://github.com/NodeJSmith/claude-code-recall/issues/313)) ([9375f58](https://github.com/NodeJSmith/claude-code-recall/commit/9375f580bd517e2101638a0318b20643bf5672a3))
+* **deps:** update dependency whenever to v0.11.1 ([#305](https://github.com/NodeJSmith/claude-code-recall/issues/305)) ([79a75aa](https://github.com/NodeJSmith/claude-code-recall/commit/79a75aa9e5190ace3812a72560a5cab7f24c7cd9))
+
 ## [0.29.0](https://github.com/NodeJSmith/claude-code-recall/compare/v0.28.1...v0.29.0) (2026-12-19)
 
 ### You Can Now Delete
